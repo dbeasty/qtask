@@ -20,7 +20,7 @@ process.env.JWT_SECRET = 'test-jwt-secret-for-ci-only';
 const PORT = Number(process.env.KDB_TEST_PORT_PUSHDOWN ?? 7812);
 const skip = kdbUnavailable;
 
-import { buildWhere, exactWhere, unionBranches, type PathKind } from '../src/data/kdb/pushdown.ts';
+import { buildWhere, exactWhere, type PathKind } from '../src/data/kdb/pushdown.ts';
 import { matchesFilter } from '../src/data/query/filter.ts';
 import { applySort } from '../src/data/query/shape.ts';
 import type { Collection, DataStore, Doc, Filter } from '../src/data/types.ts';
@@ -53,49 +53,6 @@ describe('buildWhere', () => {
     assert.deepEqual(buildWhere({ userId: 'u1', title: { $regex: 'x' } }), { sql: 'userId = ?', args: ['u1'] });
     assert.equal(buildWhere({ $or: [{ a: 1 }, { b: { $ne: 2 } }] }), null);
     assert.deepEqual(buildWhere({ $or: [{ a: 1 }, { b: 2 }] }), { sql: '(a = ?) OR (b = ?)', args: [1, 2] });
-  });
-});
-
-describe('unionBranches', () => {
-  const indexed = (path: string) => ['userId', 'projectIds', 'status', 'collaborators.userId'].includes(path);
-
-  it('splits an access $or whose branches are all indexed, keeping the rest on each', () => {
-    const out = unionBranches({ title: 'x', $or: [{ userId: 'u' }, { 'collaborators.userId': 'u' }] }, indexed);
-    assert.deepEqual(out, [
-      { title: 'x', $and: [{ userId: 'u' }] },
-      { title: 'x', $and: [{ 'collaborators.userId': 'u' }] },
-    ]);
-  });
-
-  it('finds the $or inside a top-level $and', () => {
-    const out = unionBranches({ $and: [{ $or: [{ userId: 'u' }, { projectIds: { $in: ['p'] } }] }, { title: 'x' }] }, indexed);
-    assert.equal(out?.length, 2);
-    assert.deepEqual(out?.[1], { $and: [{ title: 'x' }, { projectIds: { $in: ['p'] } }] });
-  });
-
-  it('does not split when it would not help', () => {
-    // Something outside the $or is indexed: that index serves the whole query.
-    assert.equal(unionBranches({ status: 'todo', $or: [{ userId: 'u' }, { projectIds: 'p' }] }, indexed), null);
-    // A branch with nothing indexed would scan anyway.
-    assert.equal(unionBranches({ $or: [{ userId: 'u' }, { title: 'x' }] }, indexed), null);
-    // A branch that cannot be pushed (null matches absent) at all.
-    assert.equal(unionBranches({ $or: [{ userId: 'u' }, { userId: null }] }, indexed), null);
-    // No $or, a single branch, or too many to be worth separate queries.
-    assert.equal(unionBranches({ userId: 'u' }, indexed), null);
-    assert.equal(unionBranches({ $or: [{ userId: 'u' }] }, indexed), null);
-    assert.equal(unionBranches({ $or: Array.from({ length: 9 }, (_, i) => ({ userId: `u${i}` })) }, indexed), null);
-  });
-
-  it('splits past an index that does not narrow the query by itself (an enum, a boolean)', () => {
-    // `status` has four values: its index reads a quarter of the tasks, so the branches serve better.
-    const selective = (path: string) => path !== 'status';
-    const filter = { status: 'todo', $or: [{ userId: 'u' }, { projectIds: 'p' }] };
-    assert.deepEqual(unionBranches(filter, indexed, selective), [
-      { status: 'todo', $and: [{ userId: 'u' }] },
-      { status: 'todo', $and: [{ projectIds: 'p' }] },
-    ]);
-    // A selective index outside the $or still serves the whole query.
-    assert.equal(unionBranches({ userId: 'u', status: 'todo', $or: [{ projectIds: 'p' }, { collaborators: 'x' }] }, indexed, selective), null);
   });
 });
 
@@ -190,8 +147,8 @@ describe('pushdown against a real kdb-service', { skip }, () => {
     ['$or with an unpushable branch', { $or: [{ userId: 'u1' }, { dueDate: null }] }],
     ['$and mixed', { $and: [{ userId: 'u2' }, { title: { $regex: 'plan', $options: 'i' } }] }],
     ['$nor', { $nor: [{ userId: 'u1' }] }],
-    // Access filters, asked one branch at a time (unionBranches): overlapping branches must come
-    // back once, and the rest of the filter must still apply to every branch.
+    // Access filters, asked as one OR: overlapping branches must come back once, and the rest of
+    // the filter must still apply to every branch.
     ['access: owner or project member', { $or: [{ userId: 'u2' }, { projectIds: { $in: ['p1'] } }] }],
     ['access: three branches, overlapping', { $or: [{ userId: 'u1' }, { status: 'todo' }, { projectIds: 'p1' }] }],
     ['access inside $and, with a residual', { $and: [{ $or: [{ userId: 'u1' }, { projectIds: 'p2' }] }, { status: 'todo' }] }],

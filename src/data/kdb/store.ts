@@ -36,7 +36,7 @@ import { applyProjection, applySort } from '../query/shape.js';
 import { valuesEqual } from '../query/compare.js';
 import { getPath, setPath } from '../query/paths.js';
 import { generateObjectId, toDocumentUuid } from './ids.js';
-import { buildWhere, exactWhere, unionBranches, type PathKind, type Where } from './pushdown.js';
+import { buildWhere, exactWhere, type PathKind, type Where } from './pushdown.js';
 import { DuplicateKeyError, EXPIRE_FIELD, mixedUndefinedToNull, normalizeDocument, touchUpdatedAt, ttlSpec, uniqueConstraints } from './schema.js';
 import type {
   BulkOperation,
@@ -396,32 +396,26 @@ class KdbBackedCollection<T extends Doc> implements Collection<T> {
       ? Array.from({ length: Math.ceil(ids.length / KEYED_BATCH) }, (_, i) => buildWhere({ _id: { $in: ids.slice(i * KEYED_BATCH, (i + 1) * KEYED_BATCH) } })!)
       : null;
     const keyed = keyedBatches !== null;
-    // Otherwise a disjunction KDB cannot serve from an index is asked one branch at a time (see
-    // unionBranches); a document matching several branches comes back once.
+    // Otherwise one query, a disjunction included: KDB 0.9.8 serves an `OR` from the union of its
+    // branches' indexes, intersected with the rest of the filter's (dbeasty/kdb#378).
     const pushable = this.pushable(filter);
-    const alternatives = pushable ? (unionBranches(pushable, isIndexedPath, this.selective) ?? [pushable]) : [filter];
-    const seen = !keyed && alternatives.length > 1 ? new Set<string>() : null;
     const docs: T[] = [];
     const client = this.client();
     const queries = keyedBatches
       ? keyedBatches.map((where) => () => client.queryRawPages(this.namespace, `SELECT kdb_id, _doc FROM ${this.table} WHERE ${where.sql}`, where.args, SCAN_PAGE_ROWS))
-      : alternatives.map((alternative) => () => {
-          const pushed = pushable ? buildWhere(alternative) : null;
+      : [() => {
+          const pushed = pushable ? buildWhere(pushable) : null;
           return client.queryRawPages(
             this.namespace,
             `SELECT kdb_id, _doc FROM ${this.table} WHERE _c = ?${pushed ? ` AND (${pushed.sql})` : ''}`,
             [this.name, ...(pushed?.args ?? [])],
             SCAN_PAGE_ROWS
           );
-        });
+        }];
     for (const query of queries) for await (const { rows } of query()) {
       for (const row of rows) {
         const json = row[1];
         if (!json) continue;
-        if (seen) {
-          if (seen.has(row[0]!)) continue;
-          seen.add(row[0]!);
-        }
         let stored: Doc;
         try {
           stored = JSON.parse(json) as Doc;
@@ -497,36 +491,30 @@ class KdbBackedCollection<T extends Doc> implements Collection<T> {
     const select = `SELECT kdb_id, ${columns.join(', ')} FROM ${this.table} WHERE _c = ?`;
     const and = (parts: Where[]) => parts.map((part) => ` AND (${part.sql})`).join('');
 
-    // Only the first `top` documents wanted, and the server can choose exactly those: each branch
-    // asks for its own first `top` in sort order, and the union of those holds the first `top` of
-    // the whole. A page of a long list then reads `top` lean rows per branch instead of all of them.
+    // Only the first `top` documents wanted, and the server can choose exactly those when the
+    // filter has an exact SQL form: a page of a long list then reads `top` lean rows, not all.
     const order = top !== undefined && top > 0 && top <= LEAN_PAGE_ROWS ? this.sqlOrder(sort) : null;
-    const exactBranches = order ? this.exactBranches(residual) : null;
-    if (order && exactBranches) {
-      for (const branch of exactBranches) {
-        const parts = [branch, ...presenceSql].filter((part) => part.sql !== '');
+    const exact = order ? exactWhere(residual, (path) => pathKind(this.schema, path)) : null;
+    if (order && exact) {
+      const parts = [exact, ...presenceSql].filter((part) => part.sql !== '');
+      const { rows } = await this.client().queryValues(
+        this.namespace,
+        `${select}${and(parts)} ORDER BY ${order} LIMIT ${top}`,
+        [this.name, ...parts.flatMap((part) => part.args)]
+      );
+      take(rows);
+    } else {
+      const pushed = [buildWhere(pushable), ...presenceSql].filter((part): part is Where => part !== null);
+      let after = '';
+      for (;;) {
         const { rows } = await this.client().queryValues(
           this.namespace,
-          `${select}${and(parts)} ORDER BY ${order} LIMIT ${top}`,
-          [this.name, ...parts.flatMap((part) => part.args)]
+          `${select}${and(pushed)} AND kdb_id > ? ORDER BY kdb_id LIMIT ${LEAN_PAGE_ROWS}`,
+          [this.name, ...pushed.flatMap((part) => part.args), after]
         );
         take(rows);
-      }
-    } else {
-      const alternatives = unionBranches(pushable, isIndexedPath, this.selective) ?? [pushable];
-      for (const alternative of alternatives) {
-        const pushed = [buildWhere(alternative), ...presenceSql].filter((part): part is Where => part !== null);
-        let after = '';
-        for (;;) {
-          const { rows } = await this.client().queryValues(
-            this.namespace,
-            `${select}${and(pushed)} AND kdb_id > ? ORDER BY kdb_id LIMIT ${LEAN_PAGE_ROWS}`,
-            [this.name, ...pushed.flatMap((part) => part.args), after]
-          );
-          take(rows);
-          if (rows.length < LEAN_PAGE_ROWS) break;
-          after = String(rows[rows.length - 1]![0]);
-        }
+        if (rows.length < LEAN_PAGE_ROWS) break;
+        after = String(rows[rows.length - 1]![0]);
       }
     }
     out.sort((a, b) => (String(a._id) < String(b._id) ? -1 : String(a._id) > String(b._id) ? 1 : 0));
@@ -556,15 +544,6 @@ class KdbBackedCollection<T extends Doc> implements Collection<T> {
     }
     if (!keys.some(([path]) => path === '_id')) parts.push('_id');
     return parts.join(', ');
-  }
-
-  /** The filter as alternatives SQL matches exactly (one per union branch, see unionBranches), or
-   *  null when any of them cannot be promised exact (exactWhere). */
-  private exactBranches(filter: Filter): Where[] | null {
-    const kindOf = (path: string) => pathKind(this.schema, path);
-    const branches = (config.kdb.pushdown ? unionBranches(filter, isIndexedPath, this.selective) : null) ?? [filter];
-    const exact = branches.map((branch) => exactWhere(branch, kindOf));
-    return exact.every((where): where is Where => where !== null) ? exact : null;
   }
 
   /** The packed fields `filter` names only at its top level, and only as `{$exists: true, $ne: []}`. */
@@ -626,18 +605,6 @@ class KdbBackedCollection<T extends Doc> implements Collection<T> {
     if (!config.kdb.pushdown) return null;
     return this.packed.size === 0 ? filter : withoutFields(filter, this.packed);
   }
-
-  /**
-   * Whether an index on `path` narrows a query by itself (see unionBranches): not when the schema
-   * gives the path a few values only, an enum or a boolean, which an index splits a collection by
-   * into a handful of large parts. Arrow, so it can be handed to unionBranches as it is.
-   */
-  private readonly selective = (path: string): boolean => {
-    const type = this.schema.path(path) as unknown as { instance?: string; enumValues?: unknown[] } | undefined;
-    if (!type) return true;
-    if (type.instance === 'Boolean') return false;
-    return !(Array.isArray(type.enumValues) && type.enumValues.length > 0);
-  };
 
   private isBooleanField(field: string): boolean {
     return (this.schema.path(field) as unknown as { instance?: string } | undefined)?.instance === 'Boolean';
@@ -740,16 +707,7 @@ class KdbBackedCollection<T extends Doc> implements Collection<T> {
       const { rows } = await this.client().queryRaw(this.namespace, where(exact).replace('%s', 'COUNT(*)'), [this.name, ...exact.args]);
       return Number(rows[0]?.[0] ?? 0);
     }
-    // A filter whose whole has no exact form but whose branches each do: their ids, deduplicated.
-    const branches = unionBranches(filter, isIndexedPath, this.selective);
-    const exactBranches = branches?.map((branch) => exactWhere(branch, kindOf));
-    if (!exactBranches || !exactBranches.every((branch): branch is Where => branch !== null)) return null;
-    const ids = new Set<string>();
-    for (const branch of exactBranches) {
-      const pages = this.client().queryRawPages(this.namespace, where(branch).replace('%s', 'kdb_id'), [this.name, ...branch.args], SCAN_PAGE_ROWS);
-      for await (const { rows } of pages) for (const row of rows) ids.add(row[0]!);
-    }
-    return ids.size;
+    return null;
   }
 
   async distinct(field: string, filter: Filter = {}): Promise<unknown[]> {
@@ -1769,6 +1727,7 @@ export function declaredIndexes(): Map<string, 'HASH' | 'BTREE'> {
     }
   }
   for (const path of ORDER_INDEXES) wanted.set(path, 'BTREE');
+  for (const path of PRESENCE_INDEXES) if (!wanted.has(path)) wanted.set(path, 'HASH');
   return wanted;
 }
 
@@ -1787,6 +1746,16 @@ export function declaredIndexes(): Map<string, 'HASH' | 'BTREE'> {
  *    nearly every write of every document, so its index would be rewritten with each. Not declared.
  */
 const ORDER_INDEXES = ['createdAt'];
+
+/**
+ * Fields indexed so that `IS MISSING` / `IS NOT MISSING` on them is answered from the index rather
+ * than by reading each candidate's body (KDB 0.9.8, dbeasty/kdb#326). Every task and project list
+ * asks `staging IS MISSING` (staged imports are hidden until applied): with this index the heaviest
+ * user's own-task count is `count:index` (4.4 ms, 0 documents read, against 83 ms), and their first
+ * page intersects it with `userId` and `_c` (8,059 documents read instead of 33,820). The index must
+ * be built by 0.9.8 or later: one an older server built narrows `IS MISSING` but is not exact.
+ */
+const PRESENCE_INDEXES = ['staging'];
 
 /**
  * Composite BTREEs - equality fields, then the field a query orders by - which KDB serves by
@@ -1867,14 +1836,6 @@ function withoutFields(filter: Filter, fields: Set<string>): Filter {
     }
   }
   return out;
-}
-
-/** Whether the store declares a lookup index on `path` (cached: the schemas do not change). */
-let indexedPaths: Set<string> | undefined;
-function isIndexedPath(path: string): boolean {
-  if (!config.kdb.declareIndexes) return false;
-  indexedPaths ??= new Set(declaredIndexes().keys());
-  return indexedPaths.has(path);
 }
 
 /**

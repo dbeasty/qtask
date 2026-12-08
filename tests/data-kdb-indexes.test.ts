@@ -68,17 +68,11 @@ describe('which indexes the store asks KDB for', () => {
   });
 });
 
-describe('the store splits the access $or past enum and boolean indexes', () => {
-  it('takes a field with enum values or a boolean for unselective, from the schema', async () => {
+describe('the store indexes staging for IS MISSING', () => {
+  it('declares a HASH index on staging, which every task and project list asks to be missing', async () => {
     await import('../src/models/index.ts');
-    const { KdbDataStore } = await import('../src/data/kdb/store.ts');
-    const tasks = new KdbDataStore().collection('tasks') as unknown as { selective(path: string): boolean };
-    assert.equal(tasks.selective('status'), false, 'an enum');
-    assert.equal(tasks.selective('priority'), false, 'an enum');
-    assert.equal(tasks.selective('userId'), true);
-    assert.equal(tasks.selective('projectIds'), true);
-    const notifications = new KdbDataStore().collection('notifications') as unknown as { selective(path: string): boolean };
-    assert.equal(notifications.selective('read'), false, 'a boolean');
+    const { declaredIndexes } = await import('../src/data/kdb/store.ts');
+    assert.equal(declaredIndexes().get('staging'), 'HASH');
   });
 });
 
