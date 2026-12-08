@@ -105,7 +105,7 @@ async function startService(bin: string, dataDir: string, backupDir: string, por
     '--control-addr', `127.0.0.1:${service.control}`, '--control-write', '--control-ui=false',
     '--control-backup-dir', backupDir,
     '--expire-field', '_expireAt', '--expire-interval', '2s',
-    '--durability', 'sync', '--memory-budget-mb', '1536', '--scrub-interval', '24h',
+    '--durability', 'sync', '--memory-budget-mb', '3072', '--scrub-interval', '24h',
     '--log-format', 'json', '--log-level', 'warn',
   ], { stdio: ['ignore', 'ignore', 'inherit'] });
   runningServices.push(service);

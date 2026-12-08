@@ -45,11 +45,14 @@ WorkingDirectory=/var/lib/qtask/kdb
 # KDB_BOUNDED_LIVE_BODIES=off.
 #
 # Resource limits: kdb-service governs its own memory against --memory-budget-mb (0 = 75% of the
-# host's RAM, too much on a box shared with Node and MongoDB). In the 100,000-task rehearsal
-# (docs/KDB_MIGRATION.md section 8) RSS was 0.7-1.0 GiB idle and 1.4 GiB at most while building
-# indexes - but collection-wide reads went past 4 GiB regardless of this budget (blocker B5), so
-# it is not a hard ceiling. Give the host room for that, or cap the unit with MemoryMax= and
-# accept that such a read restarts the service.
+# host's RAM, too much on a box shared with Node and MongoDB). Queries are granted what the budget
+# leaves above the "floor" the service already holds (indexes, caches). In the 100,000-task
+# rehearsal (docs/KDB_MIGRATION.md B5, section 8.7) 1536 was too small on every version tried: on
+# KDB 0.9.3 the floor was 1.2 GiB and `migrate:kdb declare` was refused (BUSY) part-way, and
+# 0.9.7 with dbeasty/kdb#378 refused the store's constraint declaration on connect. At 3072
+# everything answered, with RSS at 1.35-1.9 GiB. Size it to what the host can spare, at least
+# 3072 at that scale; a read past its grant is refused (RESOURCE_EXHAUSTED / BUSY), not left to
+# run the service out of memory, and /health counts those refusals (data.kdbRefusals).
 # --scan-row-budget caps the rows one scan may examine (default 1,000,000): every collection lives
 # in this one namespace, so an unindexed scan examines all of it. Raise it before the namespace
 # approaches a million documents (`npm run migrate:kdb -- counts`).
@@ -70,7 +73,7 @@ ExecStart=/opt/qtask/bin/kdb-service \
   --expire-field _expireAt \
   --expire-interval 1m \
   --durability sync \
-  --memory-budget-mb 1536 \
+  --memory-budget-mb 3072 \
   --scrub-interval 24h \
   --log-format json \
   --log-level info

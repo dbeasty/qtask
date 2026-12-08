@@ -24,8 +24,8 @@ conformance suite runs against both backends, driving a real `kdb-service` over 
 | Backfill and verify tooling (`npm run migrate:kdb`) | Done. Rehearsed at 552,552 documents (100,000 tasks) of **synthetic** data against an on-disk `kdb-service` (section 8). The rehearsal found and fixed: `appMeta` was never copied; a commit per document capped the backfill at the fsync rate; verify's count of a 100,000-document collection got `kdb-service` OOM-killed (B5) |
 | Keyed reads for `_id`, verified deletes; the scan-cap guard | Keyed reads and verified deletes stay; the guard is retired (B1 is fixed since KDB 0.7) |
 | Deployment configuration for v0.8.0 | Done and started locally: `docker-compose.kdb.yml` (release image, private network), `deploy/qtask-kdb.service`, `deploy/install-kdb.sh` (checksum-verified install). Section 3 |
-| Backups | Done: online backup through the control plane, verified, with retention (`deploy/kdb-backup.sh`, `qtask-kdb-backup.timer`). Restore drill passed on synthetic data (section 8); restoring takes a long index rebuild (B6) |
-| **Read cost and memory at scale on disk** | **Open blocker (B5).** At 100,000 tasks, queries that touch many large documents are refused, never answer, or take `kdb-service` past its memory limit; measured, partly worked around in the store, the rest needs KDB and store work |
+| Backups | Done: online backup through the control plane, verified, with retention (`deploy/kdb-backup.sh`, `qtask-kdb-backup.timer`). Restore drill passed on synthetic data (section 8.4); on v0.9.2 a restore is usable in 49 s, with no index rebuild (B6 resolved) |
+| **Read cost and memory at scale on disk** | **Within target once KDB ships dbeasty/kdb#378 (B5, section 8.7); still blocks Stage 4 until then.** With #378 (unreleased) and this branch's store fixes, the heaviest user's first page takes 290 ms (MongoDB 26 ms; 6 s on v0.9.2) and every query answers at `--memory-budget-mb 3072`, now the unit's setting. 1536 is too small at 100,000 tasks on every version tried |
 | **KDB 0.7.0 candidate** (`main` at the time of writing) | The whole application passes on it: 133 of 133 test files on KDB, and the default Mongo suite is unchanged |
 | The application's own test suite on KDB (`npm run test:kdb`) | Done. A preload gives each test process a private `kdb-service`; the unchanged tests run against the real routes and services |
 | Shadow mode as a test run (`npm run test:shadow`) | Done. Mongo primary, KDB mirroring every write and comparing every read: **12,275 mirrored writes, 0 failed, 0 dropped; 23 divergences in 7,266 reads (0.3%)**, down from 729. What is left is races with un-awaited writes (a `lastActiveAt` touch, queue claims), tie ordering, and sub-document ids |
@@ -250,6 +250,31 @@ the conformance suite cannot catch. Decide after the migration, not during it.
 
 ### B5. Queries that touch many large documents fail or never answer (blocks Stage 4)
 
+**Status (section 8.7): within the target once a KDB release carries dbeasty/kdb#378.** The target
+was the heaviest user's first page under about 300 ms at the median, and no refusals at the
+production budget. On a build of #378 with this branch's store, the heaviest user's first page takes
+290 ms, the "todo" page 154 ms, and every query answers at budget 3072. MongoDB takes 26 and 28 ms.
+On the pinned v0.9.3 the same store takes 672 ms and 589 ms.
+
+To close B5:
+1. Merge dbeasty/kdb#378 and release it. It intersects indexed conjuncts before reading
+   (#325) and answers `IS [NOT] MISSING` from an index (#326).
+2. Pin qtask to that release.
+3. Add a single-field index on `staging`, and create it on the new release: an index built by an
+   older server narrows `IS MISSING` but is not exact (#378's notes).
+4. Stop splitting the access `$or` into branches (`unionBranches`) for scans and pages. On #378 one
+   `OR` query reads each task once: a page took 95 ms against 213 ms for the three branches.
+5. Re-run the rehearsal on the release and record it here.
+
+What stays slower than MongoDB is reading whole tasks in bulk: 8,394 tasks unpaginated take 3.0 s
+(MongoDB 0.7 s). A task body is about 9 KiB, of which the packed embedding is about 8 KiB. No
+route reads a user's whole list any more (`findTasks` now asks for one page), so moving embeddings
+out of task documents is left until search or a bulk read needs it.
+
+The status on KDB v0.9.2 (section 8.6) was: every query answered, nothing ran out of memory, and a
+typical user was within a few ms of MongoDB; the heaviest account took 3.7–9.8 s. The original
+findings follow, as measured on v0.8.0.
+
 Found by the 100,000-task rehearsal (section 8), on the release binary in a Linux container
 (4 CPUs, 4 GiB), `--expire-field _expireAt` (qtask needs it). Tasks carry 768-dimension
 embeddings, about 16 KiB of JSON each. With `--expire-field` set, every candidate row of a SQL
@@ -289,6 +314,14 @@ accounting that covers parsed documents and frame reads. Until enough of that la
 8.3's KDB column acceptable, the cutover must not happen.
 
 ### B6. A restore needs its indexes rebuilt, which takes long
+
+**Resolved in KDB v0.9.0, confirmed on v0.9.2 (section 8.4).** A backup now carries its namespace's
+schema, constraints and indexes, and `kdb-service` applies them when it first opens the restore.
+- A restored service is usable in 49 s, at 20,000 tasks. Before, it took 6.6 s to open and then
+  1,296 s re-declaring indexes.
+- The store's re-declaration takes 0.0 s, because there's nothing left to do.
+
+The text below is the original finding, as measured on v0.8.0.
 
 A namespace backup (online or `kdb-inspect backup --namespace`) carries the documents but not the
 unique constraints and index definitions, which live in KDB's internal `_kdb/meta` namespace. The
@@ -699,6 +732,19 @@ read anything. The MongoDB column is the same dataset in `mongo:7` with 2 CPUs.
 
 ### 8.4 Backup and restore drill
 
+**Re-run on KDB v0.9.2** (`--tasks=20000`, same host): **DRILL PASSED.**
+
+| step | result |
+|---|---|
+| load through the store | 110,512 documents in 61 s (211 s on v0.8.0) |
+| online backup under writes | 112 MiB, 7,382 commits, 1.0 s; verified clean |
+| `kdb-inspect restore` | 4.5 s; the namespace's definitions (schema, constraints, indexes) restored with it |
+| restore usable | first open 49 s (it applies the definitions); the store's re-declaration then takes **0.0 s**, against 1,296 s on v0.8.0 |
+| checks | all passed: acknowledged writes (514) present and none stale; nothing created after the backup; 110,306 untouched documents identical; counts within bounds; duplicate email refused; all 39 indexes present; expiry |
+| `deploy/kdb-backup.sh` + quiesced restore | exit 0 in 1.2 s; quiesced restore identical to the source (22 collection counts, 111,361 documents) |
+
+The v0.8.0 run follows.
+
 `scripts/kdb-restore-drill.ts --tasks=20000`: native `kdb-service` on macOS with the unit's flags
 (`--durability sync`, control plane, `--memory-budget-mb 1536`), 110,512 documents loaded
 through the store (`importMany`, 64 KiB commits) in 211 s, 152 MiB on disk. Run alone on the host.
@@ -726,6 +772,129 @@ through the store (`importMany`, 64 KiB commits) in 211 s, 152 MiB on disk. Run 
 One thing the 20,000-task run did not show: that a code still valid at restore time stays
 readable until it expires. Its 45-second window had passed during the 1,296 s re-declaration; the
 1,000-task run of the same drill showed it (10/10 readable before expiry, 0/10 after, all swept).
+
+### 8.6 The same rehearsal on KDB v0.9.2
+
+`scripts/rehearsal/run-migration-rehearsal.sh --tasks 100000` with `INDEX_ORDER=after`: the same
+generator and seed as 8.1–8.3, on `kdb-service` v0.9.2 with the store from qtask#12 (pushdown,
+sorted pages chosen by the server, atomic claims). It ran twice, and the second run repeated the
+first within 2%.
+
+**The migration path:**
+
+| step | v0.8.0 | v0.9.2 |
+|---|---|---|
+| backfill | 629 s | **201–204 s** |
+| declare (38 indexes + constraints) | 939 s | **405–407 s** |
+| verify | 44 s; three earlier runs OOM-killed | **36–37 s**, all 22 collections clean, no OOM |
+| `kdb-service` RSS | up to 1.4 GiB | backfill ≤ 532 MiB; declare ≤ 1.19 GiB; benches ≤ 1.36 GiB |
+
+**Read latency** (ms, p50 of 20). MongoDB's numbers repeated 8.3's.
+
+| query | MongoDB | KDB, budget 1536 | KDB, budget 3072 |
+|---|---|---|---|
+| `listTasks`, heaviest user, first page of 50 | 28.6 | 5,823–6,004 | 6,437 |
+| `listTasks`, heaviest user, all 8,394 | 739 | refused (`BUSY`, a ~510 MB grant) | 5,952 |
+| `listTasks`, heaviest user, `status=todo`, first page | 25.0 | refused | 9,815 |
+| `tasks.countDocuments({ userId })`, heaviest user | 2.1 | 3.0–3.4 | 2.6 |
+| `unreadCount`, heaviest user | 0.8 | 1.7–2.2 | 1.7 |
+| lexical search "invoice", heaviest user | 64.8 | refused | 3,710 |
+| `listTasks`, median user, first page of 50 | 5.6 | 16 when not starved (below) | **11.0** |
+| `listTasks`, median user, all 73 | 7.2 | 21 when not starved | **15.6** |
+| `listTasks`, median user, `status=todo`, first page | 3.5 | 13 when not starved | **6.4** |
+| lexical search, median user | 10.2 | 19.0–19.3 | 17.8 |
+| `tasks.findById` / `taskService.getTask` | 0.4 / 1.1 | 0.6 / 0.9–1.0 | 0.5 / 0.9 |
+
+**What the numbers mean:**
+
+- **Budget 1536 (the unit's setting).** The service's own floor (indexes and caches) was
+  0.7 GiB after a restart and 1.19 GiB after loading and querying. That left only a few hundred MB
+  for query grants.
+  - The heaviest user's full list was refused.
+  - In the 20-iteration run, the floor rose until even the median user's small reads were refused
+    as `BUSY`. Run alone, or with one iteration, they answer in 13–21 ms.
+  - Refused grants are released: outstanding grants went back to 0 between queries, so this is not
+    a leak.
+- **Budget 3072.** Every query answered, there were 0 capacity denials, and RSS stayed at 756 MiB.
+- **Heaviest user.** `EXPLAIN` shows where the time goes. For
+  `_c = 'tasks' AND userId = ? AND staging IS MISSING`, KDB serves the query from the `userId`
+  index and reads all 33,818 of that user's documents, across every collection: 1.4 s for a count
+  that takes 3 ms without the `staging` condition. Each branch of the access `$or` pays this, and
+  so do the page's sort and its total.
+  - Fixing it needs KDB to intersect the index id sets first (dbeasty/kdb#325) and to answer
+    `IS MISSING` from an index (dbeasty/kdb#326).
+- **Whole-collection counts.** `verify` still skips counting collections above 20,000 documents,
+  and `bench-reads` still skips `tasks.countDocuments({})`. Both are v0.8.0 guards (`--count-limit`)
+  that v0.9's index-answered counts should make unnecessary; that is a follow-up.
+
+### 8.7 B5 on KDB v0.9.3 and with dbeasty/kdb#378
+
+The 100,000-task dataset of 8.1–8.6 (same generator and seed), loaded by `migrate:kdb backfill` into
+`kdb-service` v0.9.3 in a Linux container (4 CPUs, 4 GiB): backfill 242 s, declare 271 s, verify
+34 s, all 22 collections clean. The #378 runs used a linux/arm64 build of that PR (cut from v0.9.7)
+on a copy of the same data volume, with a HASH index on `staging` created on it. MongoDB is
+`mongo:7` with 2 CPUs. 2026-12-08, synthetic data.
+
+**Memory budget.** At `--memory-budget-mb 1536`, v0.9.3 held 1.2 GiB idle and refused
+`migrate:kdb declare` part-way: `BUSY` on the 12th index (`parentId`), and the unique constraint on
+`users(email)` was still refused after a minute of retries. The #378 build at 1536 refused the
+store's constraint declaration on connect the same way. At 3072 both declared everything and
+answered every query, at 1.35–1.9 GiB RSS. The unit and the compose file now default to 3072, the
+compose container limit to 4 GiB, and the store retries a refused index or constraint declaration
+for about a minute.
+
+**Read latency** (ms, p50 of 20, `bench-reads.ts`, budget 3072):
+
+| query | MongoDB | v0.9.3, store before | v0.9.3, store after | #378, store after |
+|---|---:|---:|---:|---:|
+| `listTasks`, heaviest user, first page of 50 | 25.7 | 601 | 672 | **290** |
+| `listTasks`, heaviest user, `status=todo`, first page | 27.6 | 3,963 | 589 | **154** |
+| `listTasks`, heaviest user, all 8,394 | 720 | 3,350 | 3,395 | 2,977 |
+| lexical search, heaviest user | 60.5 | 325 | 331 | 302 |
+| `tasks.countDocuments({ userId })`, heaviest user | 2.2 | 2.6 | 3.1 | 2.6 |
+| `listTasks`, median user, first page | 5.3 | 8.0 | 9.3 | 8.8 |
+| `listTasks`, median user, `status=todo`, first page | 3.2 | 4.9 | - | 6.3 |
+| lexical search, median user | 8.6 | 13.3 | - | 13.6 |
+| `tasks.findById` / `taskService.getTask` | 0.5 / 1.0 | 0.5 / 0.7 | - | 0.4 / 0.8 |
+
+"Store after" is this branch. The v0.9.3 "after" column predates the single `COUNT(*)` below, so
+its first page still includes the 310 ms total.
+
+**Where the heaviest user's first page went** (519 accessible projects; through the store):
+
+| part | v0.9.3 | #378 |
+|---|---:|---:|
+| the user's accessible project ids | 74 | 52 |
+| page of 50: the three branches of the access `$or` | 267 | 230 |
+| the page's total, each branch's ids listed and deduplicated | 310 | 295 |
+| the page's total, one `COUNT(*)` with the `OR` | 124 (SQL) | 91 |
+
+**EXPLAIN**, the heaviest user's own tasks (`_c = 'tasks' AND userId = ? AND staging IS MISSING`):
+
+| | v0.9.3 | #378 |
+|---|---|---|
+| count | `index:eq(userId)`, 33,820 read, 83 ms | `count:index`, 0 read, 4.4 ms |
+| first page of 50 | `index:eq(userId)`, 33,820 read, 84 ms | `index:and(eq(userId),eq(_c),missing(staging))`, 8,059 read, 47 ms |
+
+**What changed in the store:**
+- **The page total is one `COUNT(*)`.** Listing each branch's ids and deduplicating them was the way
+  round KDB 0.8, which scanned the whole namespace for any `OR`. KDB 0.9 serves an `OR` from its
+  branches' indexes, so one count is faster on both versions above.
+- **The access `$or` is split past an enum or boolean index.** The store queried the `$or` whole
+  when another indexed field was in the filter. For `status = 'todo'` KDB then served the query
+  from the `status` index and read every todo task in the namespace, 39,925 documents. Such a field
+  (an enum or a boolean, from the schema) no longer counts as narrowing.
+- **`findTasks` (the agent's and MCP's task search) reads one page.** It read the user's whole list
+  and kept the first `limit`.
+- **`/health` reports memory refusals:** `data.kdbRefusals` counts `BUSY` answers, the reads still
+  refused after the last retry, and `RESOURCE_EXHAUSTED`.
+
+**Tried and dropped: a presence flag for `staging`.** The store wrote a `_has_staging` boolean on
+every task and asked `_has_staging = false`, so that no condition would need a body read. On v0.9.3
+it turned the own-tasks count into `count:index` (4.3 ms against 83 ms). Nothing else changed: v0.9.3
+did not intersect the indexes of a SELECT or of an `OR`, flag or not, and the first page was the same
+(609 against 601 ms). #378 answers `staging IS MISSING` from an index of its own, so the flag would
+only have been a second copy of the field to keep current.
 
 ### 8.5 Smaller measurements behind B2 and B5
 

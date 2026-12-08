@@ -55,13 +55,14 @@ services:
       - --expire-field=_expireAt
       - --expire-interval=1m
       - --durability=sync
-      - --memory-budget-mb=${KDB_MEMORY_BUDGET_MB:-1536}
+      # Queries get what the budget leaves above the service's own floor (1.1-1.9 GiB at 100k tasks):
+      # 1536 was refused work at that scale, 3072 was not (deploy/qtask-kdb.service, B5).
+      - --memory-budget-mb=${KDB_MEMORY_BUDGET_MB:-3072}
       - --scrub-interval=24h
       - --log-format=json
-    # The budget above is what kdb-service admits work against; in the 100,000-task rehearsal
-    # collection-wide reads went past a 4 GiB limit regardless (docs/KDB_MIGRATION.md, B5); the kernel
-    # would kill it at this one. restart: unless-stopped brings it back (a 3 min reopen at that size).
-    mem_limit: ${KDB_MEM_LIMIT:-2g}
+    # Above the budget: kdb-service admits work against the budget, and the container needs room
+    # for what it holds outside it. 4 GiB ran the 100,000-task rehearsal at budget 3072 (B5).
+    mem_limit: ${KDB_MEM_LIMIT:-4g}
     stop_grace_period: 45s
     volumes:
       - qtask_kdb_data:/var/lib/kdb

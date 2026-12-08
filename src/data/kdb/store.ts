@@ -113,6 +113,17 @@ const PACKED_EMPTY = 'f64:';
 /** Mongo's range operators as SQL, for the numeric conditions of an atomic claim. */
 const RANGE_SQL: Record<string, string> = { $gt: '>', $gte: '>=', $lt: '<', $lte: '<=' };
 
+/**
+ * Attempts at a CREATE INDEX the server refuses as BUSY. Building an index on a populated namespace
+ * scans it, and kdb-service refuses that scan under memory pressure: on KDB 0.9.3 the 100,000-task
+ * rehearsal's `migrate:kdb declare` failed on its 12th index at `--memory-budget-mb 1536`
+ * (docs/KDB_MIGRATION.md B5), leaving the rest undeclared. Pressure that passes as the previous
+ * build's memory is released is waited out; with retryWhenBusy's backoff capped at 2 s this waits
+ * about a minute. Pressure that does not pass means the budget is too small for the data: the same
+ * run at 1536 was still refused after that minute, and declared everything at 3072.
+ */
+const DECLARE_BUSY_ATTEMPTS = 36;
+
 /** Ids per keyed `kdb_id IN (...)` statement (see scan). */
 const KEYED_BATCH = 100;
 
@@ -198,6 +209,20 @@ class SerializedDmlClient implements KdbClient {
 }
 
 /**
+ * Reads kdb-service refused for want of memory since the process started (docs/KDB_MIGRATION.md
+ * B5), for /health: `busy` counts every BUSY answer (each is retried), `busyGaveUp` the reads that
+ * were still refused after the last retry and so reached the caller, `resourceExhausted` the reads
+ * refused outright as larger than the whole budget. Under a well-sized `--memory-budget-mb` all three
+ * stay at 0; any `busyGaveUp` or `resourceExhausted` is a request that failed.
+ */
+const refusals = { busy: 0, busyGaveUp: 0, resourceExhausted: 0 };
+
+/** A copy of the refusal counters (see refusals). */
+export function kdbRefusalStats(): { busy: number; busyGaveUp: number; resourceExhausted: number } {
+  return { ...refusals };
+}
+
+/**
  * Runs a read again when the server refuses it as BUSY - kdb-service v0.8.0's answer to a read
  * that arrives in a high memory-pressure zone ("rejecting scan - memory pressure zone high (retry
  * after 100ms)"), which it marks retryable. Seen in the restore drill on a 110,000-document
@@ -210,7 +235,11 @@ export async function retryWhenBusy<T>(fn: () => Promise<T>, attempts = 6): Prom
     try {
       return await fn();
     } catch (error) {
-      const busy = (error as { code?: string }).code === 'BUSY' || (error as Error).constructor?.name === 'KdbBusyError';
+      const code = (error as { code?: string }).code;
+      const busy = code === 'BUSY' || (error as Error).constructor?.name === 'KdbBusyError';
+      if (code === 'RESOURCE_EXHAUSTED' || /RESOURCE_EXHAUSTED|resource exhausted/.test((error as Error).message ?? '')) refusals.resourceExhausted++;
+      if (busy) refusals.busy++;
+      if (busy && attempt >= attempts - 1) refusals.busyGaveUp++;
       if (!busy || attempt >= attempts - 1) throw error;
       const hint = Number((error as { retryAfterMs?: number }).retryAfterMs) || 100;
       await new Promise((resolve) => setTimeout(resolve, Math.min(2_000, hint * 2 ** attempt)));
@@ -370,7 +399,7 @@ class KdbBackedCollection<T extends Doc> implements Collection<T> {
     // Otherwise a disjunction KDB cannot serve from an index is asked one branch at a time (see
     // unionBranches); a document matching several branches comes back once.
     const pushable = this.pushable(filter);
-    const alternatives = pushable ? (unionBranches(pushable, isIndexedPath) ?? [pushable]) : [filter];
+    const alternatives = pushable ? (unionBranches(pushable, isIndexedPath, this.selective) ?? [pushable]) : [filter];
     const seen = !keyed && alternatives.length > 1 ? new Set<string>() : null;
     const docs: T[] = [];
     const client = this.client();
@@ -484,7 +513,7 @@ class KdbBackedCollection<T extends Doc> implements Collection<T> {
         take(rows);
       }
     } else {
-      const alternatives = unionBranches(pushable, isIndexedPath) ?? [pushable];
+      const alternatives = unionBranches(pushable, isIndexedPath, this.selective) ?? [pushable];
       for (const alternative of alternatives) {
         const pushed = [buildWhere(alternative), ...presenceSql].filter((part): part is Where => part !== null);
         let after = '';
@@ -533,7 +562,7 @@ class KdbBackedCollection<T extends Doc> implements Collection<T> {
    *  null when any of them cannot be promised exact (exactWhere). */
   private exactBranches(filter: Filter): Where[] | null {
     const kindOf = (path: string) => pathKind(this.schema, path);
-    const branches = (config.kdb.pushdown ? unionBranches(filter, isIndexedPath) : null) ?? [filter];
+    const branches = (config.kdb.pushdown ? unionBranches(filter, isIndexedPath, this.selective) : null) ?? [filter];
     const exact = branches.map((branch) => exactWhere(branch, kindOf));
     return exact.every((where): where is Where => where !== null) ? exact : null;
   }
@@ -597,6 +626,18 @@ class KdbBackedCollection<T extends Doc> implements Collection<T> {
     if (!config.kdb.pushdown) return null;
     return this.packed.size === 0 ? filter : withoutFields(filter, this.packed);
   }
+
+  /**
+   * Whether an index on `path` narrows a query by itself (see unionBranches): not when the schema
+   * gives the path a few values only, an enum or a boolean, which an index splits a collection by
+   * into a handful of large parts. Arrow, so it can be handed to unionBranches as it is.
+   */
+  private readonly selective = (path: string): boolean => {
+    const type = this.schema.path(path) as unknown as { instance?: string; enumValues?: unknown[] } | undefined;
+    if (!type) return true;
+    if (type.instance === 'Boolean') return false;
+    return !(Array.isArray(type.enumValues) && type.enumValues.length > 0);
+  };
 
   private isBooleanField(field: string): boolean {
     return (this.schema.path(field) as unknown as { instance?: string } | undefined)?.instance === 'Boolean';
@@ -689,21 +730,26 @@ class KdbBackedCollection<T extends Doc> implements Collection<T> {
   private async countOnServer(filter: Filter): Promise<number | null> {
     const kindOf = (path: string) => pathKind(this.schema, path);
     const where = (sql: Where) => `SELECT %s FROM ${this.table} WHERE _c = ?${sql.sql ? ` AND (${sql.sql})` : ''}`;
-    // A disjunction is counted branch by branch, by id, for the reason scan asks it that way.
-    const branches = unionBranches(filter, isIndexedPath);
-    const exactBranches = branches?.map((branch) => exactWhere(branch, kindOf));
-    if (exactBranches && exactBranches.every((branch): branch is Where => branch !== null)) {
-      const ids = new Set<string>();
-      for (const branch of exactBranches) {
-        const pages = this.client().queryRawPages(this.namespace, where(branch).replace('%s', 'kdb_id'), [this.name, ...branch.args], SCAN_PAGE_ROWS);
-        for await (const { rows } of pages) for (const row of rows) ids.add(row[0]!);
-      }
-      return ids.size;
-    }
+    // One COUNT(*), `OR` and all: KDB 0.9 serves an OR from the union of its branches' indexes
+    // (`index:or(...)` in EXPLAIN). Listing each branch's ids to count their union here was the
+    // way round KDB 0.8, which scanned the namespace for any OR; at 100,000 tasks it took 295-310 ms
+    // for the heaviest user's list total (8,394 tasks, three branches), and one COUNT 90-124 ms
+    // (KDB 0.9.3 and with dbeasty/kdb#378; docs/KDB_MIGRATION.md B5).
     const exact = exactWhere(filter, kindOf);
-    if (!exact) return null;
-    const { rows } = await this.client().queryRaw(this.namespace, where(exact).replace('%s', 'COUNT(*)'), [this.name, ...exact.args]);
-    return Number(rows[0]?.[0] ?? 0);
+    if (exact) {
+      const { rows } = await this.client().queryRaw(this.namespace, where(exact).replace('%s', 'COUNT(*)'), [this.name, ...exact.args]);
+      return Number(rows[0]?.[0] ?? 0);
+    }
+    // A filter whose whole has no exact form but whose branches each do: their ids, deduplicated.
+    const branches = unionBranches(filter, isIndexedPath, this.selective);
+    const exactBranches = branches?.map((branch) => exactWhere(branch, kindOf));
+    if (!exactBranches || !exactBranches.every((branch): branch is Where => branch !== null)) return null;
+    const ids = new Set<string>();
+    for (const branch of exactBranches) {
+      const pages = this.client().queryRawPages(this.namespace, where(branch).replace('%s', 'kdb_id'), [this.name, ...branch.args], SCAN_PAGE_ROWS);
+      for await (const { rows } of pages) for (const row of rows) ids.add(row[0]!);
+    }
+    return ids.size;
   }
 
   async distinct(field: string, filter: Filter = {}): Promise<unknown[]> {
@@ -1524,7 +1570,7 @@ export class KdbDataStore implements DataStore {
     for (const name of Object.keys(MODEL_BY_COLLECTION) as CollectionName[]) {
       for (const { field, paths } of (this.collection(name) as unknown as { serverKeys: Array<{ field: string; paths: string[]; arrayPrefix?: string }> }).serverKeys) {
         try {
-          await this.client!.exec(config.kdb.namespacePrefix, `CREATE UNIQUE INDEX qtask_${field} ON docs (${field})`);
+          await retryWhenBusy(() => this.client!.exec(config.kdb.namespacePrefix, `CREATE UNIQUE INDEX qtask_${field} ON docs (${field})`), DECLARE_BUSY_ATTEMPTS);
         } catch (error) {
           // Stating a constraint the server already holds is the normal case after the first
           // start; only a refusal for another reason (existing data violating it) is a problem.
@@ -1562,7 +1608,7 @@ export class KdbDataStore implements DataStore {
     for (const [path, kind] of wanted) {
       const index = `qtask_i_${path.replace(/[^A-Za-z0-9_]/g, '_')}`;
       try {
-        await this.client!.exec(config.kdb.namespacePrefix, `CREATE INDEX ${index} ON docs (${path}) USING ${kind}`);
+        await retryWhenBusy(() => this.client!.exec(config.kdb.namespacePrefix, `CREATE INDEX ${index} ON docs (${path}) USING ${kind}`), DECLARE_BUSY_ATTEMPTS);
       } catch (error) {
         if (/already registered/i.test((error as Error).message)) continue;
         throw new Error(`KDB refused the index on ${path}: ${(error as Error).message}`);
@@ -1571,7 +1617,7 @@ export class KdbDataStore implements DataStore {
     for (const fields of COMPOSITE_INDEXES) {
       const index = `qtask_c_${fields.join('_')}`;
       try {
-        await this.client!.exec(config.kdb.namespacePrefix, `CREATE INDEX ${index} ON docs (${fields.join(', ')}) USING BTREE`);
+        await retryWhenBusy(() => this.client!.exec(config.kdb.namespacePrefix, `CREATE INDEX ${index} ON docs (${fields.join(', ')}) USING BTREE`), DECLARE_BUSY_ATTEMPTS);
       } catch (error) {
         const message = (error as Error).message;
         if (/already registered|already exists/i.test(message)) continue;

@@ -151,11 +151,21 @@ const MAX_UNION_BRANCHES = 8;
  *
  * Split only where it helps: one `$or` (top level, or inside a top-level `$and`) of 2 to
  * MAX_UNION_BRANCHES branches, every branch pushable with an indexed condition (`indexed`), and
- * nothing outside the `$or` indexed already (then that index serves the whole query and one
- * round trip beats several). Each alternative is the rest of the filter plus one branch, so the
- * union is exactly the `$or`; the caller still re-checks every document, and dedupes by id.
+ * nothing outside the `$or` on an index that narrows the query by itself (`selective`, by default
+ * any index): then that index serves the whole query and one round trip beats several. Each
+ * alternative is the rest of the filter plus one branch, so the union is exactly the `$or`; the
+ * caller still re-checks every document, and dedupes by id.
+ *
+ * An index on a field of a few values (an enum such as `status`, a boolean) is not selective: KDB
+ * serves the query from it and reads a third of a collection. The heaviest user's "todo" page
+ * (`status: 'todo'` and the access `$or`) read every todo task in the namespace, 39,925 documents
+ * and 3.6 s at 100,000 tasks on KDB 0.9.3; split, its three branches took 184 ms (B5).
  */
-export function unionBranches(filter: Filter, indexed: (path: string) => boolean): Filter[] | null {
+export function unionBranches(
+  filter: Filter,
+  indexed: (path: string) => boolean,
+  selective: (path: string) => boolean = indexed
+): Filter[] | null {
   let disjunction: Filter[] | null = null;
   let rest: Filter = {};
   let restAnd: Filter[] = [];
@@ -177,7 +187,7 @@ export function unionBranches(filter: Filter, indexed: (path: string) => boolean
   }
   if (!disjunction || disjunction.length < 2 || disjunction.length > MAX_UNION_BRANCHES) return null;
   const restFilter: Filter = restAnd.length > 0 ? { ...rest, $and: restAnd } : rest;
-  if (hasIndexedCondition(restFilter, indexed)) return null;
+  if (hasIndexedCondition(restFilter, (path) => indexed(path) && selective(path))) return null;
   if (!disjunction.every((branch) => hasIndexedCondition(branch, indexed))) return null;
   return disjunction.map((branch) => ({ ...rest, $and: [...restAnd, branch] }));
 }

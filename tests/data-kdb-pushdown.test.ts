@@ -85,6 +85,18 @@ describe('unionBranches', () => {
     assert.equal(unionBranches({ $or: [{ userId: 'u' }] }, indexed), null);
     assert.equal(unionBranches({ $or: Array.from({ length: 9 }, (_, i) => ({ userId: `u${i}` })) }, indexed), null);
   });
+
+  it('splits past an index that does not narrow the query by itself (an enum, a boolean)', () => {
+    // `status` has four values: its index reads a quarter of the tasks, so the branches serve better.
+    const selective = (path: string) => path !== 'status';
+    const filter = { status: 'todo', $or: [{ userId: 'u' }, { projectIds: 'p' }] };
+    assert.deepEqual(unionBranches(filter, indexed, selective), [
+      { status: 'todo', $and: [{ userId: 'u' }] },
+      { status: 'todo', $and: [{ projectIds: 'p' }] },
+    ]);
+    // A selective index outside the $or still serves the whole query.
+    assert.equal(unionBranches({ userId: 'u', status: 'todo', $or: [{ projectIds: 'p' }, { collaborators: 'x' }] }, indexed, selective), null);
+  });
 });
 
 describe('exactWhere', () => {

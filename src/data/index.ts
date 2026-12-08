@@ -175,9 +175,13 @@ export async function disconnectData(): Promise<void> {
   store = undefined;
 }
 
+/** The KDB store's memory-refusal counters, once it is loaded (primary or shadow). */
+let kdbRefusals: (() => Record<string, number>) | undefined;
+
 async function createStore(backend: DataBackend): Promise<DataStore> {
   if (backend === 'kdb') {
-    const { KdbDataStore } = await import('./kdb/store.js');
+    const { KdbDataStore, kdbRefusalStats } = await import('./kdb/store.js');
+    kdbRefusals = kdbRefusalStats;
     return new KdbDataStore();
   }
   const { MongoDataStore } = await import('./mongo/store.js');
@@ -194,13 +198,16 @@ async function createStore(backend: DataBackend): Promise<DataStore> {
  */
 export function getDataHealth(): Record<string, unknown> {
   if (!store) return { backend: 'disconnected' };
+  // Reads kdb-service refused for want of memory (B5): non-zero `busyGaveUp` or `resourceExhausted`
+  // means requests failed, and `--memory-budget-mb` is too small for the data.
+  const kdb = kdbRefusals ? { kdbRefusals: kdbRefusals() } : {};
   const shadowed = store as Partial<{
     shadowBackend: 'mongo' | 'kdb';
     stats: () => Record<string, unknown>;
     readStats: () => Record<string, unknown> | undefined;
   }>;
   if (typeof shadowed.stats !== 'function') {
-    return { backend: store.backend, shadowWrites: false };
+    return { backend: store.backend, shadowWrites: false, ...kdb };
   }
   const readStats = shadowed.readStats?.();
   return {
@@ -210,6 +217,7 @@ export function getDataHealth(): Record<string, unknown> {
     shadow: shadowed.stats(),
     shadowReads: readStats !== undefined,
     ...(readStats ? { reads: readStats } : {}),
+    ...kdb,
   };
 }
 
