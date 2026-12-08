@@ -42,7 +42,7 @@ KDB_PORT="${KDB_PORT:-8250}"
 KDB_CPUS="${KDB_CPUS:-4}"
 KDB_MEMORY="${KDB_MEMORY:-4g}"
 # What the production unit sets. 0 = kdb-service's own default (the container's whole limit).
-KDB_MEMORY_BUDGET_MB="${KDB_MEMORY_BUDGET_MB:-1536}"
+KDB_MEMORY_BUDGET_MB="${KDB_MEMORY_BUDGET_MB:-3072}"
 MONGO_CPUS="${MONGO_CPUS:-2}"
 # before: declare indexes on the empty namespace, then backfill (default); after: the reverse.
 INDEX_ORDER="${INDEX_ORDER:-before}"
