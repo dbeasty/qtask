@@ -44,4 +44,22 @@ describe('retryWhenBusy', () => {
     await assert.rejects(retryWhenBusy(async () => { calls++; throw exhausted; }), /too large/);
     assert.equal(calls, 1);
   });
+
+  it('counts every refusal for /health, and which ones reached the caller', async () => {
+    const { retryWhenBusy, kdbRefusalStats } = await import('../src/data/kdb/store.ts');
+    const before = kdbRefusalStats();
+    let calls = 0;
+    // Two refusals, then an answer: both counted, nothing given up.
+    await retryWhenBusy(async () => { if (++calls < 3) throw new KdbBusyError(); return 'rows'; });
+    // Refused every time: three counted, one given up.
+    await assert.rejects(retryWhenBusy(async () => { throw new KdbBusyError(); }, 3));
+    // Larger than the whole budget: not retried, counted on its own.
+    const exhausted = Object.assign(new Error('scan needs an estimated 1789441750 bytes, more than the node\'s entire 1560281088'), { code: 'RESOURCE_EXHAUSTED' });
+    await assert.rejects(retryWhenBusy(async () => { throw exhausted; }));
+    const after = kdbRefusalStats();
+    assert.deepEqual(
+      { busy: after.busy - before.busy, busyGaveUp: after.busyGaveUp - before.busyGaveUp, resourceExhausted: after.resourceExhausted - before.resourceExhausted },
+      { busy: 5, busyGaveUp: 1, resourceExhausted: 1 }
+    );
+  });
 });
