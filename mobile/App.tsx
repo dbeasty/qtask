@@ -8,6 +8,7 @@ import { AuthProvider } from './src/auth/AuthContext';
 import { OfflineBanner } from './src/components/OfflineBanner';
 import { linking } from './src/navigation/linking';
 import { RootNavigator } from './src/navigation/RootNavigator';
+import { startShoppingOutbox } from './src/shopping/shoppingSync';
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -23,6 +24,9 @@ onlineManager.setEventListener((setOnline) => {
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: 1, staleTime: 30_000 } },
 });
+
+// Replays shopping check-offs queued while offline (persisted across restarts).
+startShoppingOutbox(queryClient);
 
 export default function App() {
   return (

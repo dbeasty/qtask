@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { deleteTask, getTask, updateTask } from '../api/client';
+import { taskHasMaterials } from '../shopping/shoppingView';
 
 const STATUSES = ['todo', 'in_progress', 'done', 'cancelled'] as const;
 const PRIORITIES = ['low', 'medium', 'high', 'urgent'] as const;
@@ -73,6 +74,17 @@ export function TaskDetailScreen({ route, navigation }: any) {
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+      {(task.kind === 'shopping' || taskHasMaterials(task)) && !route.params?.fromShopping ? (
+        <TouchableOpacity
+          style={styles.shopButton}
+          onPress={() => navigation.navigate('ShoppingMode', { taskId })}
+          accessibilityRole="button"
+          accessibilityLabel="Open shopping mode"
+        >
+          <Text style={styles.shopButtonText}>Shop</Text>
+        </TouchableOpacity>
+      ) : null}
+
       <Text style={styles.label}>Title</Text>
       <TextInput
         style={styles.input}
@@ -157,6 +169,8 @@ const styles = StyleSheet.create({
   chipActive: { backgroundColor: '#2563eb' },
   chipText: { color: '#333', fontSize: 13 },
   chipTextActive: { color: '#fff' },
+  shopButton: { backgroundColor: '#16a34a', borderRadius: 10, paddingVertical: 14, alignItems: 'center' },
+  shopButtonText: { color: '#fff', fontWeight: '700', fontSize: 17 },
   deleteButton: { marginTop: 32, alignItems: 'center', padding: 12 },
   deleteButtonText: { color: '#c0392b', fontWeight: '600' },
 });

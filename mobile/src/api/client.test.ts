@@ -8,7 +8,17 @@ jest.mock('../config/storage', () => ({
 }));
 
 import * as storage from '../config/storage';
-import { ApiError, login, pingServer, resolveBaseUrl, setCachedBaseUrl } from './client';
+import {
+  addMaterial,
+  ApiError,
+  deleteMaterial,
+  finishShoppingTrip,
+  login,
+  patchMaterial,
+  pingServer,
+  resolveBaseUrl,
+  setCachedBaseUrl,
+} from './client';
 
 const mockedStorage = storage as jest.Mocked<typeof storage>;
 
@@ -80,5 +90,57 @@ describe('login', () => {
       status: 401,
     });
     expect(mockedStorage.setStoredToken).not.toHaveBeenCalled();
+  });
+});
+
+describe('shopping item endpoints', () => {
+  beforeEach(() => {
+    setCachedBaseUrl('https://qtask.example.com');
+    mockedStorage.getStoredToken.mockResolvedValue('tok');
+  });
+
+  const lastCall = () => (globalThis.fetch as jest.Mock).mock.calls.at(-1) as [string, RequestInit];
+
+  it('adds an item to the task itself', async () => {
+    mockFetchOnce(201, { task: { _id: 't1' }, lineId: 'l1' });
+    await expect(addMaterial('t1', { description: 'Milk', quantity: 2 })).resolves.toMatchObject({ lineId: 'l1' });
+    const [url, init] = lastCall();
+    expect(url).toBe('https://qtask.example.com/api/tasks/t1/materials');
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(init.body as string)).toEqual({ description: 'Milk', quantity: 2 });
+    expect((init.headers as Record<string, string>).Authorization).toBe('Bearer tok');
+  });
+
+  it('addresses subtask lines with ?path=', async () => {
+    mockFetchOnce(200, { task: { _id: 't1' }, lineId: 'l1' });
+    await patchMaterial('t1', 'l1', { status: 'purchased' }, ['s1', 's2']);
+    expect(lastCall()[0]).toBe('https://qtask.example.com/api/tasks/t1/materials/l1?path=s1,s2');
+    expect(lastCall()[1].method).toBe('PATCH');
+
+    mockFetchOnce(200, { task: { _id: 't1' }, lineId: 'l1' });
+    await deleteMaterial('t1', 'l1', []);
+    expect(lastCall()[0]).toBe('https://qtask.example.com/api/tasks/t1/materials/l1');
+    expect(lastCall()[1].method).toBe('DELETE');
+  });
+
+  it('times out a hung shopping request as a retryable (status 0) error', async () => {
+    jest.useFakeTimers();
+    (globalThis.fetch as jest.Mock).mockImplementationOnce(
+      (_url: string, init: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () => reject(new Error('Aborted')));
+        })
+    );
+    const pending = patchMaterial('t1', 'l1', { status: 'purchased' });
+    const assertion = expect(pending).rejects.toMatchObject({ status: 0, message: 'Request timed out' });
+    await jest.advanceTimersByTimeAsync(15_000);
+    await assertion;
+    jest.useRealTimers();
+  });
+
+  it('surfaces the catch-all 404 of a server without finish-trip', async () => {
+    mockFetchOnce(404, { error: 'Not found' });
+    await expect(finishShoppingTrip('t1')).rejects.toMatchObject({ status: 404, message: 'Not found' });
+    expect(lastCall()[0]).toBe('https://qtask.example.com/api/tasks/t1/shopping/finish-trip');
   });
 });

@@ -10,6 +10,7 @@ import { ProjectDetailScreen } from '../screens/ProjectDetailScreen';
 import { ProjectsScreen } from '../screens/ProjectsScreen';
 import { SearchScreen } from '../screens/SearchScreen';
 import { ServerSetupScreen } from '../screens/ServerSetupScreen';
+import { ShoppingModeScreen } from '../screens/ShoppingModeScreen';
 import { TaskDetailScreen } from '../screens/TaskDetailScreen';
 import { TaskListScreen } from '../screens/TaskListScreen';
 
@@ -23,6 +24,7 @@ function ProjectsStack() {
       <Stack.Screen name="ProjectDetail" component={ProjectDetailScreen} options={{ title: 'Edit project' }} />
       <Stack.Screen name="TaskList" component={TaskListScreen} />
       <Stack.Screen name="TaskDetail" component={TaskDetailScreen} options={{ title: 'Task' }} />
+      <Stack.Screen name="ShoppingMode" component={ShoppingModeScreen} options={{ title: 'Shopping' }} />
     </Stack.Navigator>
   );
 }
@@ -33,6 +35,7 @@ function SearchStack() {
       <Stack.Screen name="SearchHome" component={SearchScreen} options={{ title: 'Search' }} />
       <Stack.Screen name="TaskList" component={TaskListScreen} />
       <Stack.Screen name="TaskDetail" component={TaskDetailScreen} options={{ title: 'Task' }} />
+      <Stack.Screen name="ShoppingMode" component={ShoppingModeScreen} options={{ title: 'Shopping' }} />
     </Stack.Navigator>
   );
 }
