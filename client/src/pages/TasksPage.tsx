@@ -59,6 +59,7 @@ import {
   getMoveUpAction,
 } from '../utils/taskTree';
 import { mergeAppSessionStateDebounced } from '../utils/appSessionState';
+import { PhotoStrip, TaskPhotosProvider } from '../components/photos';
 import {
   applyTaskDraft,
   clearTaskDraft,
@@ -1298,6 +1299,15 @@ export function TasksPage({
                   </nav>
                 )}
 
+                <TaskPhotosProvider
+                  key={`photos-${selectionKey}`}
+                  taskId={selection.taskId}
+                  subtaskPath={selection.kind === 'subtask' ? selection.path : undefined}
+                  currentUserId={user?.id ?? ''}
+                  canEdit={taskCanEdit}
+                  canUpdateStatus={taskCanUpdateStatus}
+                  refreshKey={externalRefreshKey}
+                >
                 {shoppingOpen ? (
                   <ShoppingMode
                     key={selectionKey}
@@ -1379,8 +1389,11 @@ export function TasksPage({
                   autoSave={taskDetailAutoSave}
                   onOpenShopping={() => setShoppingOpen(true)}
                 />
+
+                <PhotoStrip />
                 </>
                 )}
+                </TaskPhotosProvider>
 
                 {user && (
                   <TaskCommentsSection

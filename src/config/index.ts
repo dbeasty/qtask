@@ -163,6 +163,11 @@ export const config = {
       Math.max(0, parseFloat(process.env.FEEDBACK_VISION_MIN_CONFIDENCE ?? '0.7'))
     ),
   },
+  /** Task photos (docs/Shopping_Plan.md §3.5). Clients resize to ~1600px, so 10 MB is generous. */
+  attachments: {
+    maxPhotoBytes: Math.max(1, parseInt(process.env.PHOTO_MAX_BYTES ?? '10485760', 10)),
+    maxThumbBytes: Math.max(1, parseInt(process.env.PHOTO_MAX_THUMB_BYTES ?? '1048576', 10)),
+  },
   features: {
     /** When false, agent find_tasks skips Ollama embeddings (text/regex search only). */
     agentHybridSearch: process.env.AGENT_HYBRID_SEARCH !== 'false',

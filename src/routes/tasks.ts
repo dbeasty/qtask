@@ -6,8 +6,11 @@ import { getActivityForTask } from '../services/activityService.js';
 import { commentService } from '../services/commentService.js';
 import { taskService } from '../services/taskService.js';
 import type { TaskLinkType } from '../types/task.js';
+import { taskAttachmentsRouter } from './attachments.js';
 
 export const tasksRouter = Router();
+
+tasksRouter.use('/:id/attachments', taskAttachmentsRouter);
 
 const createCommentSchema = z.object({
   body: z.string().trim().min(1, 'body is required').max(10000),

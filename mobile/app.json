@@ -24,7 +24,14 @@
     },
     "plugins": [
       "expo-secure-store",
-      "expo-web-browser"
+      "expo-web-browser",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "QTask uses your photos so you can attach them to tasks.",
+          "cameraPermission": "QTask uses the camera so you can photograph items, receipts and progress for your tasks."
+        }
+      ]
     ]
   }
 }

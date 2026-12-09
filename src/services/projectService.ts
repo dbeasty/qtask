@@ -66,6 +66,7 @@ import {
   toStoredTrackingRollup,
 } from '../utils/projectTracking.js';
 import { taskService } from './taskService.js';
+import { deleteAttachmentsForTasks } from './attachmentCascade.js';
 import { createLlmCallTracker, type OllamaTimingFields } from './llmMetrics.js';
 import type { StagingContext } from '../types/staging.js';
 
@@ -808,6 +809,7 @@ export class ProjectService {
     if (taskIdsToDelete.length > 0) {
       await taskDocs().deleteMany({ _id: { $in: taskIdsToDelete } });
       await commentDocs().deleteMany({ taskId: { $in: taskIdsToDelete } });
+      await deleteAttachmentsForTasks(taskIdsToDelete);
     }
     if (taskUpdates.length > 0) {
       await taskDocs().bulkWrite(

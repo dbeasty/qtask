@@ -8,6 +8,7 @@ import { getDataHealth, getDataStore } from './data/index.js';
 import type { DataStore } from './data/types.js';
 import { projectsRouter } from './routes/projects.js';
 import { tasksRouter } from './routes/tasks.js';
+import { attachmentsRouter } from './routes/attachments.js';
 import { agentRouter } from './routes/agent.js';
 import { authRouter } from './routes/auth.js';
 import { searchRouter } from './routes/search.js';
@@ -80,6 +81,8 @@ export async function createApp(options?: { connect?: boolean; startWorker?: boo
           'script-src': cspScriptSources,
           'script-src-elem': cspScriptSources,
           'connect-src': cspConnectSources,
+          // Task photos are fetched with the bearer token and shown through blob: object URLs.
+          'img-src': ["'self'", 'data:', 'blob:'],
         },
       },
     })
@@ -161,6 +164,7 @@ export async function createApp(options?: { connect?: boolean; startWorker?: boo
     app.use('/api/local-sync', createLocalSyncRouter());
   }
   app.use('/api/tasks', requireAuth, tasksRouter);
+  app.use('/api/attachments', requireAuth, attachmentsRouter);
   app.use('/api/projects', requireAuth, projectsRouter);
   app.use('/api/search', requireAuth, searchRouter);
   app.use('/api/shopping', requireAuth, shoppingRouter);

@@ -4848,3 +4848,304 @@ button.expense-tree-meta:hover {
   margin: 0.5rem 0 0.25rem;
   font-size: 1.05rem;
 }
+
+/* --- Task photos (components/photos) --------------------------------------------------- */
+
+.photo-strip {
+  margin-top: 1rem;
+  padding: 0.75rem;
+  border: 1px dashed var(--color-border);
+  border-radius: 8px;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.photo-strip-dragging {
+  border-color: var(--color-primary);
+  background: var(--color-bg-hover);
+}
+
+.photo-strip-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.photo-strip-title {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.photo-strip-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+.photo-filter {
+  padding: 0.1rem 0.55rem;
+  font-size: 0.75rem;
+  border-radius: 999px;
+}
+
+.photo-filter-active {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.photo-strip-row {
+  display: flex;
+  gap: 0.5rem;
+  overflow-x: auto;
+  padding-bottom: 0.25rem;
+}
+
+.photo-thumb {
+  position: relative;
+  flex: 0 0 auto;
+  width: 5.5rem;
+  height: 5.5rem;
+  padding: 0;
+  border-radius: 6px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-bg-muted);
+}
+
+.photo-thumb-image {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.photo-thumb-role {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 0.05rem 0.3rem;
+  font-size: 0.65rem;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.55);
+  text-align: left;
+}
+
+.photo-add {
+  flex-direction: column;
+  gap: 0.15rem;
+  font-size: 1.3rem;
+  color: var(--color-text-muted);
+  border: 1px dashed var(--color-border-strong);
+  background: transparent;
+}
+
+.photo-add-label {
+  font-size: 0.7rem;
+}
+
+.photo-thumb-pending {
+  opacity: 0.7;
+}
+
+.photo-loading,
+.photo-missing {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  background: var(--color-bg-muted);
+  color: var(--color-text-muted);
+}
+
+.photo-loading {
+  animation: photo-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes photo-pulse {
+  50% {
+    opacity: 0.5;
+  }
+}
+
+.photo-strip-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 0.5rem;
+  font-size: 0.8rem;
+}
+
+.photo-strip-role {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.photo-error {
+  color: var(--color-danger-text);
+  font-size: 0.8rem;
+  margin: 0.4rem 0 0;
+}
+
+.photo-capture-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+/* Thumbnail inside a material line's description cell: overlaid, so the grid stays put. */
+.task-materials-row {
+  position: relative;
+}
+
+.task-materials-row:has(.line-photo-thumb) .task-materials-description {
+  padding-left: 2.2rem;
+}
+
+.line-photo-thumb {
+  position: absolute;
+  left: 0.2rem;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 1.8rem;
+  height: 1.8rem;
+  padding: 0;
+  border-radius: 4px;
+  overflow: hidden;
+  z-index: 1;
+}
+
+/* In shopping mode the thumbnail sits in the row's flex line, before the price. */
+.shopping-item-row .line-photo-thumb {
+  inset: auto;
+  transform: none;
+  flex: none;
+  width: 2.4rem;
+  height: 2.4rem;
+  position: relative;
+}
+
+.line-photo-thumb-image {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.line-photo-thumb-count {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  font-size: 0.6rem;
+  line-height: 1;
+  padding: 0.05rem 0.15rem;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.6);
+}
+
+.photo-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  background: rgba(0, 0, 0, 0.92);
+}
+
+.photo-viewer-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+}
+
+.photo-viewer-image {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.photo-viewer-stage .photo-loading,
+.photo-viewer-stage .photo-missing {
+  width: 4rem;
+  height: 4rem;
+  border-radius: 50%;
+}
+
+.photo-viewer-nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 2.2rem;
+  line-height: 1;
+  padding: 0.3rem 0.8rem;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.12);
+  border: none;
+}
+
+.photo-viewer-prev {
+  left: 0.75rem;
+}
+
+.photo-viewer-next {
+  right: 0.75rem;
+}
+
+.photo-viewer-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.6rem 1rem;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.6);
+}
+
+.photo-viewer-count {
+  font-size: 0.85rem;
+  opacity: 0.8;
+}
+
+.photo-viewer-caption {
+  flex: 1;
+  min-width: 10rem;
+}
+
+.photo-viewer-caption-text {
+  flex: 1;
+}
+
+.photo-viewer-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.photo-viewer-close {
+  margin-left: auto;
+  font-size: 1.4rem;
+  line-height: 1;
+  padding: 0.1rem 0.6rem;
+}
+
+.photo-role-chip {
+  font-size: 0.75rem;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.photo-viewer .photo-error {
+  color: #ffb4b4;
+}

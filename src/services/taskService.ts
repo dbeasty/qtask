@@ -36,6 +36,12 @@ import {
 } from '../utils/materialLine.js';
 import { buildSubtaskTree, normalizeLaborLinesInput, normalizeMaterialsInput, normalizeStepsInput, serializeTask, sumLaborHours } from '../utils/serialization.js';
 import { logActivity } from './activityService.js';
+import {
+  deleteAttachmentsForTasks,
+  keepPhotosOfFinishedLines,
+  moveAttachments,
+  reconcileTaskAttachmentsSafely,
+} from './attachmentCascade.js';
 import { enqueueEmbeddingJob } from './embeddingQueue.js';
 import { searchService } from './searchService.js';
 import { escapeRegex } from './searchUtils.js';
@@ -93,6 +99,8 @@ async function saveTaskWithVersionRetry<T extends TaskDoc>(
   for (let attempt = 0; attempt < VERSION_SAVE_MAX_ATTEMPTS; attempt++) {
     try {
       await taskDocs().replaceOne({ _id: current._id }, current);
+      // A whole-list save may have dropped a material line or a subtask: their photos go too.
+      await reconcileTaskAttachmentsSafely(current);
       return { task: current, changes };
     } catch (err) {
       if (!isVersionError(err) || attempt === VERSION_SAVE_MAX_ATTEMPTS - 1) {
@@ -726,6 +734,7 @@ export class TaskService {
     if (!keepChildren) {
       await taskDocs().deleteOne({ _id: task._id });
       await commentDocs().deleteMany({ taskId });
+      await deleteAttachmentsForTasks([taskId]);
       await logActivity({
         taskId,
         userId,
@@ -779,6 +788,12 @@ export class TaskService {
     const promotedDocs = await Promise.all(promotedDrafts.map((doc) => taskDocs().create(doc)));
     await taskDocs().deleteOne({ _id: task._id });
     await commentDocs().deleteMany({ taskId });
+    // Each promoted child takes its subtree's photos; the deleted task's own go with it.
+    for (const [index, child] of children.entries()) {
+      const promotedId = promotedDocs[index]?._id;
+      if (child._id && promotedId) await moveAttachments(taskId, String(child._id), String(promotedId), []);
+    }
+    await deleteAttachmentsForTasks([taskId]);
 
     const promotedTasks = promotedDocs.map((doc) => serializeTask(doc));
     await Promise.all(promotedTasks.map((promoted) => enqueueEmbeddingJob(promoted._id)));
@@ -1124,10 +1139,13 @@ export class TaskService {
         if (trip.items.length === 0 && trip.skipped.length === 0) {
           throw new HttpError(400, 'Nothing bought or skipped yet');
         }
-        owner.materials = lines.filter((line) => {
+        const finished = lines.filter((line) => {
           const status = lineStatus(line);
-          return status !== 'purchased' && status !== 'skipped';
+          return status === 'purchased' || status === 'skipped';
         });
+        owner.materials = lines.filter((line) => !finished.includes(line));
+        // Their photos (a "purchased" shot taken on check-off, a reference photo) stay on the task.
+        await keepPhotosOfFinishedLines(taskId, finished);
         finalizeTaskProgress(task);
         return {};
       };
@@ -1313,6 +1331,7 @@ export class TaskService {
 
       finalizeTaskProgress(task);
       await taskDocs().replaceOne({ _id: task._id }, task);
+      await reconcileTaskAttachmentsSafely(task);
 
       await logActivity({
         taskId,
@@ -1373,6 +1392,7 @@ export class TaskService {
 
       const promotedDoc = await taskDocs().create(promotedDraft);
       const promotedId = String(promotedDoc._id);
+      await moveAttachments(taskId, subtaskId, promotedId, []);
       await enqueueEmbeddingJob(promotedId);
 
       if (!task.links.some((l) => l.taskId === promotedId && l.type === 'related')) {
@@ -1450,6 +1470,8 @@ export class TaskService {
       await taskDocs().replaceOne({ _id: targetTask._id }, targetTask);
       await taskDocs().deleteOne({ _id: sourceTaskId });
       await commentDocs().deleteMany({ taskId: sourceTaskId });
+      await moveAttachments(sourceTaskId, null, targetTaskId, [...parentPath, subtaskId]);
+      await reconcileTaskAttachmentsSafely(targetTask);
       await enqueueEmbeddingJob(targetTaskId);
 
       await logActivity({
@@ -1750,6 +1772,7 @@ export class TaskService {
 
       finalizeTaskProgress(task);
       await taskDocs().replaceOne({ _id: task._id }, task);
+      await reconcileTaskAttachmentsSafely(task);
       await enqueueEmbeddingJob(taskId);
 
       await logActivity({

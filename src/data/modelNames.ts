@@ -10,6 +10,7 @@ export const MODEL_BY_COLLECTION: Record<CollectionName, string> = {
   tasks: 'Task',
   projects: 'Project',
   comments: 'Comment',
+  attachments: 'Attachment',
   activities: 'Activity',
   conversations: 'Conversation',
   notifications: 'Notification',

@@ -11,11 +11,12 @@
 
 import { Router, type Request, type Response } from 'express';
 import { decodeValue } from './codec.js';
-import { isReplicated, projectScope, userScope } from './policy.js';
+import { isReplicated, ownerOf, projectScope, userScope } from './policy.js';
 import { getHubEngine } from './runtime.js';
 import type { SyncDataStore } from './tracker.js';
 import type { SyncAuthorizer, WireDoc } from './types.js';
 import { roleAtLeast, type ProjectRole } from '../types/project.js';
+import { canAddPhoto, canChangePhoto, isPhotoRole } from '../types/attachment.js';
 import type { Doc } from '../data/types.js';
 
 /** What an `executor` may change on a task: report progress, not edit content. */
@@ -97,12 +98,13 @@ export class HubAuthorizer implements SyncAuthorizer {
       return field && !field.x ? decodeValue(field.v) : undefined;
     };
     const isDelete = Boolean(wire.del) && Object.keys(wire.fields).length === 0;
-    const authorId = (existing?.userId ?? incoming('userId')) as string | undefined;
+    const ownerField = wire.coll === 'attachments' ? 'createdBy' : 'userId';
+    const authorId = (ownerOf(existing) ?? incoming(ownerField)) as string | undefined;
 
     // Users only ever write documents they own, whatever the collection.
     const personalOnly = wire.coll === 'conversations' || wire.coll === 'notifications';
     let projectId = personalOnly ? undefined : this.projectIdOf(wire.coll, wire.id, incoming, existing);
-    if ((wire.coll === 'comments' || wire.coll === 'activities') && !projectId) {
+    if ((wire.coll === 'comments' || wire.coll === 'activities' || wire.coll === 'attachments') && !projectId) {
       const taskId = (existing?.taskId ?? incoming('taskId')) as string | undefined;
       if (taskId) {
         if (!this.taskProjects.has(taskId)) {
@@ -115,7 +117,7 @@ export class HubAuthorizer implements SyncAuthorizer {
 
     if (!projectId) {
       if (authorId !== uid) return 'document belongs to another user';
-      if (existing && 'userId' in Object.fromEntries(changed.map((n) => [n, 1])) && incoming('userId') !== uid) {
+      if (existing && changed.includes(ownerField) && incoming(ownerField) !== uid) {
         return 'cannot reassign ownership';
       }
       return null;
@@ -170,6 +172,18 @@ export class HubAuthorizer implements SyncAuthorizer {
         }
         if (!existing && authorId !== uid) return 'new entries must be authored by the pushing user';
         return null;
+      }
+      case 'attachments': {
+        if (!existing && authorId !== uid) return 'new photos must be authored by the pushing user';
+        if (existing && changed.includes('createdBy')) return 'cannot reassign a photo';
+        const nextRole = incoming('role');
+        if (!existing) {
+          if (!isPhotoRole(nextRole)) return 'invalid photo role';
+          return canAddPhoto(role, nextRole) ? null : `role ${role} cannot add ${nextRole} photos`;
+        }
+        const photo = { createdBy: String(existing.createdBy ?? '') };
+        const changedRole = changed.includes('role') && isPhotoRole(nextRole) ? nextRole : undefined;
+        return canChangePhoto(role, photo, uid, changedRole) ? null : `role ${role} cannot change this photo`;
       }
       default:
         return null;

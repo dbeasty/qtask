@@ -1,5 +1,6 @@
 import { Schema, model } from 'mongoose';
 import type { TaskStatus, TaskPriority, TaskLinkType } from '../types/task.js';
+import { PHOTO_ROLES } from '../types/attachment.js';
 
 const userPreferencesSchema = new Schema(
   {
@@ -268,6 +269,36 @@ commentSchema.index({ taskId: 1, subtaskPath: 1, createdAt: 1 });
 commentSchema.index({ body: 'text' });
 
 export const CommentModel = model('Comment', commentSchema);
+
+/**
+ * A photo on a task, subtask or material line (docs/Shopping_Plan.md §3.5). One document per
+ * photo rather than an array on the task: sync merges arrays as one value, so two people adding
+ * photos at once would lose one. The bytes live in object storage under `storageKey`/`thumbKey`.
+ */
+const attachmentSchema = new Schema(
+  {
+    taskId: { type: String, required: true, index: true },
+    subtaskPath: { type: [String], default: [] },
+    materialLineId: { type: String },
+    storeLocationId: { type: String },
+    role: { type: String, enum: PHOTO_ROLES, required: true, default: 'general' },
+    storageKey: { type: String, required: true },
+    thumbKey: { type: String, required: true },
+    contentType: { type: String, enum: ['image/jpeg', 'image/png', 'image/webp'], required: true },
+    width: { type: Number, min: 0, default: 0 },
+    height: { type: Number, min: 0, default: 0 },
+    bytes: { type: Number, min: 0, required: true },
+    sha256: { type: String, required: true },
+    caption: { type: String, trim: true, maxlength: 500 },
+    takenAt: { type: Date },
+    createdBy: { type: String, required: true, index: true },
+  },
+  { timestamps: true }
+);
+
+attachmentSchema.index({ taskId: 1, createdAt: 1 });
+
+export const AttachmentModel = model('Attachment', attachmentSchema);
 
 const embeddingJobSchema = new Schema(
   {

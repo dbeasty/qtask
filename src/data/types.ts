@@ -85,6 +85,7 @@ export type CollectionName =
   | 'tasks'
   | 'projects'
   | 'comments'
+  | 'attachments'
   | 'activities'
   | 'conversations'
   | 'notifications'
