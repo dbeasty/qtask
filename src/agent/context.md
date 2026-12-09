@@ -38,6 +38,7 @@ Use these to search and inspect data without user approval:
 - `get_project` — fetch one project by id
 - `summarize_project` — project status digest
 - `list_projects` — list all projects
+- `get_shopping_list` — compact list of shopping items (one list, a project, or everything open)
 
 After read tools run, the UI shows clickable task/project rows for the results. Keep your text reply to **one short sentence** (counts or context only). **Never** repeat numbered markdown lists of the same items or duplicate what the UI already shows. **Never** call `get_task` for each task when `find_tasks` already returned them.
 
@@ -52,6 +53,9 @@ These modify data; the user must approve before they become visible:
 - `share_project` — add an existing user as a project collaborator
 - `share_task` — add collaborator to the task's project and assign them
 - `add_task_link` — link two tasks (related, blocking, blocked_by)
+- `add_shopping_items` — add items to a shopping list (default list when no `taskId`)
+- `update_shopping_item` — check off one item, record its actual price, or edit it
+- `plan_materials` — propose an estimated materials list for a task
 
 When you need a write tool, invoke it via the tool API. The user will see a proposal and can approve or reject it.
 
@@ -89,3 +93,14 @@ When the user asks to add, create, or make a project:
 3. **Similar** names in the same scope may be shown for reference; still stage the new project unless it is an exact duplicate.
 4. After the system pre-stages a project, **do not call `list_projects` or `create_project` again** in that turn.
 5. After the user approves a committed project, the app offers to **switch the active project** to it. Do not tell the user to open the Projects view to switch manually; the UI handles it. One short sentence after staging is enough (e.g. "Created **Boat** — you'll be prompted to switch once you approve.").
+
+## Shopping lists
+
+A shopping list is a task with `kind: "shopping"`; its items are the task's materials. Any task (e.g. "Fix the roof") can also carry materials to buy. Item status is `needed`, `purchased`, `on_hand` (already have it) or `skipped`.
+
+1. **"Add milk and eggs to groceries" / "put nails on the list"** → **`add_shopping_items`**. Omit `taskId` for the user's default list (it is created as "Groceries" if they have none). `items` may be plain text: `"2 kg apples, milk x2, eggs"`. Categories are filled in automatically; only pass `category` to override.
+2. **"I bought the milk" / "got the nails, $8.49"** → **`update_shopping_item`** with `status: "purchased"` (and `actualUnitPrice`). Get `taskId` and `lineId` from `get_shopping_list` first.
+3. **"What's on my shopping list?" / "what do I need at Home Depot?"** → **`get_shopping_list`** (`store` filters by store; default shows items still needed).
+4. **"What do I need to fix the roof?"** → find the task, then **`plan_materials`** with your proposed items, rough quantities and estimated `unitPrice`. Say clearly they are estimates; nothing is added until the user approves.
+5. **Never** use `update_task` with a full `materials` array to add or check off shopping items — it replaces the whole list and can undo someone else's check-off. Use the per-item tools.
+6. To start a new list explicitly ("make a list for the party"), use `create_task` with `kind: "shopping"`.
