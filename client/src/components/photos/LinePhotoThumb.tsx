@@ -5,9 +5,8 @@
  */
 
 import { useMemo } from 'react';
-import { PHOTO_ROLE_LABELS } from '../../types';
 import { AuthedImage } from './AuthedImage';
-import { useTaskPhotos } from './TaskPhotosContext';
+import { useTaskPhotos } from './context';
 
 export function LinePhotoThumb({ lineId, className }: { lineId?: string; className?: string }) {
   const ctx = useTaskPhotos();
@@ -24,7 +23,7 @@ export function LinePhotoThumb({ lineId, className }: { lineId?: string; classNa
     <button
       type="button"
       className={`line-photo-thumb ${className ?? ''}`}
-      title={`${photos.length} photo${photos.length === 1 ? '' : 's'} — ${PHOTO_ROLE_LABELS[first.role]}`}
+      title={`${photos.length} photo${photos.length === 1 ? '' : 's'} — ${first.role}`}
       aria-label={`Show ${photos.length} photo${photos.length === 1 ? '' : 's'} of this item`}
       onClick={() => ctx.openViewer(photos, 0)}
     >

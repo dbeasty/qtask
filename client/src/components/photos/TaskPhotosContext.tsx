@@ -4,7 +4,7 @@
  * full-screen viewer (rendered here, so any of them can open it).
  */
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { addablePhotoRoles, canChangePhoto, type Attachment, type PhotoRole } from '../../types';
 import {
   deleteAttachment,
@@ -15,40 +15,9 @@ import {
 } from '../../api/attachments';
 import { preparePhoto } from '../../utils/imageResize';
 import { PhotoViewer } from './PhotoViewer';
+import { TaskPhotosContext, type TaskPhotosValue, type UploadOptions } from './context';
 
-export interface UploadOptions {
-  role: PhotoRole;
-  materialLineId?: string;
-  /** Defaults to the provider's node. */
-  subtaskPath?: string[];
-  caption?: string;
-}
-
-export interface TaskPhotosValue {
-  taskId: string;
-  /** The node the panel shows: `[]` = the task itself. */
-  subtaskPath: string[];
-  /** Every photo of the task (all nodes). */
-  photos: Attachment[];
-  loading: boolean;
-  error: string | null;
-  uploading: number;
-  addableRoles: PhotoRole[];
-  canChange: (photo: Attachment) => boolean;
-  upload: (files: File[], options: UploadOptions) => Promise<Attachment[]>;
-  update: (photo: Attachment, patch: { caption?: string | null; role?: PhotoRole }) => Promise<void>;
-  remove: (photo: Attachment) => Promise<void>;
-  /** Adds a photo uploaded elsewhere (e.g. a standalone capture button). */
-  adopt: (photo: Attachment) => void;
-  openViewer: (photos: Attachment[], index: number) => void;
-  refresh: () => void;
-}
-
-const TaskPhotosContext = createContext<TaskPhotosValue | null>(null);
-
-export function useTaskPhotos(): TaskPhotosValue | null {
-  return useContext(TaskPhotosContext);
-}
+export { useTaskPhotos, type TaskPhotosValue, type UploadOptions } from './context';
 
 interface ProviderProps {
   taskId: string;

@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { photosOnNode, PHOTO_ROLE_LABELS, PHOTO_ROLES, type PhotoRole } from '../../types';
 import { imageFiles } from '../../utils/imageResize';
 import { AuthedImage } from './AuthedImage';
-import { useTaskPhotos } from './TaskPhotosContext';
+import { useTaskPhotos } from './context';
 
 function isEditableTarget(target: EventTarget | null): boolean {
   const element = target as HTMLElement | null;

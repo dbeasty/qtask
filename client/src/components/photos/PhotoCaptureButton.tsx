@@ -9,7 +9,7 @@ import { useRef, useState } from 'react';
 import { uploadAttachment } from '../../api/attachments';
 import type { Attachment, PhotoRole } from '../../types';
 import { imageFiles, preparePhoto } from '../../utils/imageResize';
-import { useTaskPhotos } from './TaskPhotosContext';
+import { useTaskPhotos } from './context';
 
 interface Props {
   taskId: string;
