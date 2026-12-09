@@ -16,7 +16,7 @@
 # Results go to $OUT (default .rehearsal/<timestamp>/): one log per step plus summary.txt.
 # Nothing here touches anything but its own two containers and one volume.
 #
-# Environment: MONGO_PORT (8240), KDB_PORT (8250), KDB_CPUS (4), KDB_MEMORY (4g), MONGO_CPUS (2),
+# Environment: KDB_BIN_DIR (a linux kdb-service build to run instead of the release), MONGO_PORT (8240), KDB_PORT (8250), KDB_CPUS (4), KDB_MEMORY (4g), MONGO_CPUS (2),
 # INDEX_ORDER (before: declare on the empty namespace, then backfill; after: backfill with
 # DATA_KDB_DECLARE_INDEXES=false, then declare).
 set -euo pipefail
@@ -60,8 +60,10 @@ now() { perl -MTime::HiRes=time -e 'printf "%.3f", time'; }
 # --- the KDB release binary for the container's platform ------------------------------------
 KDB_VERSION="$(node -p "require('${ROOT}/node_modules/@limidus/kdb-client/package.json').version")"
 case "$(uname -m)" in arm64|aarch64) ARCH=arm64 ;; x86_64|amd64) ARCH=amd64 ;; *) echo "unsupported arch" >&2; exit 1 ;; esac
-BIN_DIR="${ROOT}/.kdb/${KDB_VERSION}/linux-${ARCH}"
-if [[ ! -x "${BIN_DIR}/kdb-service" ]]; then
+# KDB_BIN_DIR: a directory holding a linux kdb-service to run instead of the release (a KDB build
+# before it ships). Otherwise the pinned release's binary, downloaded and checked here.
+BIN_DIR="${KDB_BIN_DIR:-${ROOT}/.kdb/${KDB_VERSION}/linux-${ARCH}}"
+if [[ -z "${KDB_BIN_DIR:-}" && ! -x "${BIN_DIR}/kdb-service" ]]; then
   mkdir -p "${BIN_DIR}"
   base="https://github.com/dbeasty/kdb/releases/download/v${KDB_VERSION}"
   curl -fsSL -o "${BIN_DIR}/SHA256SUMS" "${base}/SHA256SUMS"
