@@ -125,7 +125,7 @@ async function handleUnauthorized(
   return triggerSessionExpired(reason, 'api');
 }
 
-async function authorizedFetch(path: string, init?: RequestInit): Promise<Response> {
+export async function authorizedFetch(path: string, init?: RequestInit): Promise<Response> {
   const hadToken = Boolean(getStoredToken());
   const method = init?.method ?? 'GET';
 

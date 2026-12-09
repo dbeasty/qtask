@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { LinePhotoThumb } from './photos/LinePhotoThumb';
 import type { MaterialLine } from '../types';
 
 const OBJECT_ID_RE = /^[a-f0-9]{24}$/i;
@@ -220,6 +221,7 @@ export function TaskMaterialsEditor({
             const lineTotal = (Number(line.quantity) || 0) * (Number(line.unitPrice) || 0);
             return (
               <div key={key} className="task-materials-row">
+                <LinePhotoThumb lineId={line._id} />
                 <input
                   ref={(el) => {
                     if (el) inputRefs.current.set(key, el);

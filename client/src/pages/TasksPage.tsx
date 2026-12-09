@@ -59,6 +59,7 @@ import {
   getMoveUpAction,
 } from '../utils/taskTree';
 import { mergeAppSessionStateDebounced } from '../utils/appSessionState';
+import { PhotoStrip, TaskPhotosProvider } from '../components/photos';
 import {
   applyTaskDraft,
   clearTaskDraft,
@@ -1339,6 +1340,15 @@ export function TasksPage({
                   </div>
                 </div>
 
+                <TaskPhotosProvider
+                  key={`photos-${selectionKey}`}
+                  taskId={selection.taskId}
+                  subtaskPath={selection.kind === 'subtask' ? selection.path : undefined}
+                  currentUserId={user?.id ?? ''}
+                  canEdit={taskCanEdit}
+                  canUpdateStatus={taskCanUpdateStatus}
+                  refreshKey={externalRefreshKey}
+                >
                 <TaskForm
                   key={selectionKey}
                   mode="edit"
@@ -1381,6 +1391,9 @@ export function TasksPage({
                 />
                 </>
                 )}
+
+                <PhotoStrip />
+                </TaskPhotosProvider>
 
                 {user && (
                   <TaskCommentsSection
