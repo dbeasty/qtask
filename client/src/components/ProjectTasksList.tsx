@@ -4,6 +4,7 @@ import { taskBelongsToProject } from '../utils/project';
 import { buildProjectTree, type ProjectTreeNode } from '../utils/projectTree';
 import { buildSubtaskPath, nodeKey } from '../utils/taskTree';
 import { TaskDoneToggle } from './TaskDoneToggle';
+import { MaterialsPendingIndicator } from './MaterialsPendingIndicator';
 
 interface ProjectTasksListProps {
   projectId: string;
@@ -178,6 +179,7 @@ function SubtaskRows({
                 onClick={() => onOpenTask(taskId, path, projectId)}
               >
                 {subtask.title}
+                <MaterialsPendingIndicator node={subtask} />
               </button>
             </div>
             {hasChildren && isExpanded && (
@@ -256,6 +258,7 @@ function ProjectTasksContent({
                 onClick={() => onOpenTask(task._id, [], projectId)}
               >
                 {task.title}
+                <MaterialsPendingIndicator node={task} />
               </button>
             </div>
             {hasChildren && isExpanded && (

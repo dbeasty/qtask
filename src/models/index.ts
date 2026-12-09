@@ -101,6 +101,7 @@ const materialLineSchema = new Schema(
     status: { type: String, enum: ['needed', 'purchased', 'on_hand', 'skipped'] },
     purchasedAt: { type: Date },
     purchasedBy: { type: String },
+    addedBy: { type: String },
     note: { type: String, trim: true },
     url: { type: String, trim: true },
   },

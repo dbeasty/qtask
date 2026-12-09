@@ -575,6 +575,82 @@ export async function deleteSubtask(
   await request(`/api/tasks/${taskId}/subtasks${pathQuery}${keepQuery}`, { method: 'DELETE' });
 }
 
+/** Shopping: per-item endpoints (docs/Shopping_Plan.md §4). Never whole-list saves. */
+export async function addMaterialItem(
+  taskId: string,
+  body: Omit<import('../types').MaterialLineInput, '_id' | 'quantity' | 'unitPrice'> & {
+    quantity?: number;
+    unitPrice?: number;
+  },
+  path: string[] = []
+): Promise<{ task: import('../types').Task; lineId: string }> {
+  return request(`/api/tasks/${taskId}/materials${subtaskPathQuery(path)}`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+}
+
+export async function updateMaterialItem(
+  taskId: string,
+  lineId: string,
+  body: Partial<Omit<import('../types').MaterialLineInput, '_id'>>,
+  path: string[] = []
+): Promise<{ task: import('../types').Task; lineId: string }> {
+  return request(`/api/tasks/${taskId}/materials/${lineId}${subtaskPathQuery(path)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(body),
+  });
+}
+
+export async function deleteMaterialItem(
+  taskId: string,
+  lineId: string,
+  path: string[] = []
+): Promise<{ task: import('../types').Task; lineId: string }> {
+  return request(`/api/tasks/${taskId}/materials/${lineId}${subtaskPathQuery(path)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function finishShoppingTrip(
+  taskId: string,
+  body: { store?: string | null } = {},
+  path: string[] = []
+): Promise<{ task: import('../types').Task; trip: import('../types').ShoppingTrip }> {
+  return request(`/api/tasks/${taskId}/shopping/finish-trip${subtaskPathQuery(path)}`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+}
+
+export async function convertStepsToShoppingItems(
+  taskId: string,
+  body: {
+    items: Array<{ stepId: string; description: string; quantity?: number; unit?: string }>;
+    kind?: 'shopping';
+  }
+): Promise<{ task: import('../types').Task; converted: number }> {
+  return request(`/api/tasks/${taskId}/shopping/convert-steps`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+}
+
+export async function getProjectShopping(
+  projectId: string
+): Promise<import('../types').ProjectShoppingList> {
+  return request(`/api/projects/${projectId}/shopping`);
+}
+
+export async function getShoppingList(
+  options: { store?: string | null } = {}
+): Promise<import('../types').GlobalShoppingList> {
+  const params = new URLSearchParams();
+  if (options.store) params.set('store', options.store);
+  const qs = params.toString();
+  return request(`/api/shopping${qs ? `?${qs}` : ''}`);
+}
+
 export async function moveSubtask(
   taskId: string,
   body: import('../types').MoveSubtaskInput

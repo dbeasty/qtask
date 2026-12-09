@@ -36,6 +36,7 @@ export interface StoredMaterialLine {
   status?: ItemStatus;
   purchasedAt?: Date;
   purchasedBy?: string;
+  addedBy?: string;
   note?: string;
   url?: string;
 }
@@ -48,6 +49,7 @@ const OPTIONAL_FIELDS = [
   'status',
   'purchasedAt',
   'purchasedBy',
+  'addedBy',
   'note',
   'url',
 ] as const;
@@ -108,6 +110,7 @@ function normalizeOptional(field: OptionalField, value: unknown): unknown {
     case 'purchasedAt':
       return toDate(value);
     case 'purchasedBy':
+    case 'addedBy':
       return text(value, 64);
   }
 }
@@ -184,7 +187,7 @@ export function applyMaterialPatch(
   if (patch.quantity !== undefined) line.quantity = nonNegative(patch.quantity);
   if (patch.unitPrice !== undefined) line.unitPrice = nonNegative(patch.unitPrice);
   for (const field of OPTIONAL_FIELDS) {
-    if (field === 'purchasedBy') continue;
+    if (field === 'purchasedBy' || field === 'addedBy') continue;
     const provided = (patch as Record<string, unknown>)[field];
     if (provided === undefined) continue;
     const value = normalizeOptional(field, provided);
@@ -208,6 +211,7 @@ export function newMaterialLine(input: MaterialLineInput, userId: string, now: D
   const [line] = normalizeMaterialsInput([{ ...input, _id: undefined }]);
   if (!line) throw new HttpError(400, 'description is required');
   line._id = new Types.ObjectId();
+  line.addedBy = userId;
   if (line.status === 'purchased') {
     line.purchasedBy = userId;
     line.purchasedAt = line.purchasedAt ?? now;
@@ -236,6 +240,8 @@ export interface MaterialCostSplit {
   materialsSpent: number;
   materialsRemaining: number;
   materialsTotal: number;
+  /** Needed and purchased lines at the estimate. */
+  materialsEstimate: number;
 }
 
 /**
@@ -246,9 +252,11 @@ export interface MaterialCostSplit {
 export function materialCostSplit(materials: ReadonlyArray<Partial<MaterialLine>> | undefined): MaterialCostSplit {
   let materialsSpent = 0;
   let materialsRemaining = 0;
+  let materialsEstimate = 0;
   for (const line of materials ?? []) {
     const quantity = num(line.quantity);
     const status = lineStatus(line);
+    if (status === 'purchased' || status === 'needed') materialsEstimate += quantity * num(line.unitPrice);
     if (status === 'purchased') {
       const price = line.actualUnitPrice !== undefined && line.actualUnitPrice !== null
         ? num(line.actualUnitPrice)
@@ -258,7 +266,12 @@ export function materialCostSplit(materials: ReadonlyArray<Partial<MaterialLine>
       materialsRemaining += quantity * num(line.unitPrice);
     }
   }
-  return { materialsSpent, materialsRemaining, materialsTotal: materialsSpent + materialsRemaining };
+  return {
+    materialsSpent,
+    materialsRemaining,
+    materialsTotal: materialsSpent + materialsRemaining,
+    materialsEstimate,
+  };
 }
 
 /** Percent of lines satisfied, or null when there are no lines. */
@@ -282,4 +295,121 @@ export function serializeMaterialLine(line: Record<string, unknown>): Record<str
     out[field] = value instanceof Date ? value.toISOString() : field === 'actualUnitPrice' ? Number(value) : value;
   }
   return out;
+}
+
+/**
+ * Lower-cased, single-spaced description (+ unit), for matching the same item across tasks and
+ * trips. Must stay in step with `normalizeItemKey` in shared/src/shopping.ts (the server cannot
+ * import shared/).
+ */
+export function normalizeItemKey(description: string, unit?: string | null): string {
+  const base = description.trim().toLowerCase().replace(/\s+/g, ' ');
+  return unit && unit.trim() ? `${base}|${unit.trim().toLowerCase()}` : base;
+}
+
+export interface ShoppingTripItem {
+  lineId: string;
+  description: string;
+  quantity: number;
+  unit?: string;
+  unitPrice: number;
+  actualUnitPrice?: number;
+  /** quantity × (actual price, else estimate). */
+  lineTotal: number;
+  category?: string;
+  store?: string;
+  purchasedAt?: string;
+  purchasedBy?: string;
+}
+
+export interface ShoppingTripSummary {
+  /** Store the trip was at: given, else the one store every bought line names, else null. */
+  store: string | null;
+  /** What was paid (actual price where entered, estimate otherwise). */
+  total: number;
+  /** The same lines at the estimate. */
+  estimate: number;
+  items: ShoppingTripItem[];
+  skipped: Array<{ lineId: string; description: string }>;
+  /** Bought line ids in the order they were checked off (by purchasedAt). */
+  checkOffOrder: string[];
+  /** Everyone who checked something off on this trip. */
+  buyers: string[];
+  finishedBy: string;
+  finishedAt: string;
+}
+
+function isoDate(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  const date = value instanceof Date ? value : new Date(String(value));
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
+}
+
+/** Builds the `shopping_trip` activity record for the bought and skipped lines of a list. */
+export function summarizeShoppingTrip(
+  lines: ReadonlyArray<Record<string, unknown>>,
+  userId: string,
+  store?: string | null,
+  now: Date = new Date()
+): ShoppingTripSummary {
+  const items: ShoppingTripItem[] = [];
+  const skipped: Array<{ lineId: string; description: string }> = [];
+  let total = 0;
+  let estimate = 0;
+  for (const line of lines) {
+    const status = lineStatus(line);
+    if (status === 'skipped') {
+      skipped.push({ lineId: String(line._id), description: String(line.description ?? '') });
+      continue;
+    }
+    if (status !== 'purchased') continue;
+    const quantity = num(line.quantity);
+    const unitPrice = num(line.unitPrice);
+    const actual =
+      line.actualUnitPrice !== undefined && line.actualUnitPrice !== null ? num(line.actualUnitPrice) : undefined;
+    const lineTotal = quantity * (actual ?? unitPrice);
+    total += lineTotal;
+    estimate += quantity * unitPrice;
+    const item: ShoppingTripItem = {
+      lineId: String(line._id),
+      description: String(line.description ?? ''),
+      quantity,
+      unitPrice,
+      lineTotal,
+    };
+    if (typeof line.unit === 'string') item.unit = line.unit;
+    if (actual !== undefined) item.actualUnitPrice = actual;
+    if (typeof line.category === 'string') item.category = line.category;
+    if (typeof line.store === 'string') item.store = line.store;
+    const purchasedAt = isoDate(line.purchasedAt);
+    if (purchasedAt) item.purchasedAt = purchasedAt;
+    if (typeof line.purchasedBy === 'string') item.purchasedBy = line.purchasedBy;
+    items.push(item);
+  }
+
+  const checkOffOrder = items
+    .map((item, index) => ({ item, index }))
+    .sort((a, b) => {
+      const at = a.item.purchasedAt ?? '';
+      const bt = b.item.purchasedAt ?? '';
+      if (at !== bt) return at < bt ? -1 : 1;
+      return a.index - b.index;
+    })
+    .map(({ item }) => item.lineId);
+
+  const givenStore = text(store, MATERIAL_TEXT_LIMITS.store);
+  const lineStores = new Set(items.map((item) => item.store).filter((s): s is string => Boolean(s)));
+  const tripStore = givenStore ?? (lineStores.size === 1 ? [...lineStores][0]! : null);
+
+  return {
+    store: tripStore,
+    total: Math.round(total * 100) / 100,
+    estimate: Math.round(estimate * 100) / 100,
+    items,
+    skipped,
+    checkOffOrder,
+    buyers: [...new Set(items.map((item) => item.purchasedBy).filter((id): id is string => Boolean(id)))],
+    finishedBy: userId,
+    finishedAt: now.toISOString(),
+  };
 }

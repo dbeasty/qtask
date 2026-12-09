@@ -139,3 +139,95 @@ export function shoppingTotals(lines: ReadonlyArray<MaterialLine>): ShoppingTota
   }
   return totals;
 }
+
+/** One material line behind a shopping row (GET /api/projects/:id/shopping, GET /api/shopping). */
+export interface ShoppingSource {
+  taskId: string;
+  taskTitle: string;
+  /** Subtask ids down to the node holding the line; empty = the task itself. */
+  path: string[];
+  nodeTitle: string;
+  lineId: string;
+  description: string;
+  projectId: string | null;
+  quantity: number;
+  unit?: string;
+  unitPrice: number;
+  actualUnitPrice?: number;
+  status: ItemStatus;
+  store?: string;
+  category?: string;
+  note?: string;
+  dueDate?: string;
+  addedBy?: string;
+  purchasedBy?: string;
+  purchasedAt?: string;
+  /** The viewer may check this line off. */
+  canCheck: boolean;
+  /** The viewer may edit or remove it. */
+  canEdit: boolean;
+}
+
+/** Lines merged by normalised description + unit (and store, on the global page). */
+export interface ShoppingRow {
+  key: string;
+  description: string;
+  unit?: string;
+  quantity: number;
+  neededQuantity: number;
+  status: ItemStatus;
+  store?: string;
+  category?: string;
+  /** Earliest due date among the tasks still needing it. */
+  neededBy: string | null;
+  estimate: number;
+  spent: number;
+  sources: ShoppingSource[];
+}
+
+export interface ShoppingRowTotals {
+  rows: number;
+  needed: number;
+  estimate: number;
+  spent: number;
+}
+
+export interface ProjectShoppingList {
+  projectId: string;
+  role: string;
+  rows: ShoppingRow[];
+  totals: ShoppingRowTotals;
+}
+
+export interface GlobalShoppingList {
+  store: string | null;
+  stores: string[];
+  rows: ShoppingRow[];
+  totals: ShoppingRowTotals;
+  projects: Record<string, { name: string }>;
+}
+
+/** The `shopping_trip` activity written by "Finish trip". */
+export interface ShoppingTrip {
+  store: string | null;
+  total: number;
+  estimate: number;
+  items: Array<{
+    lineId: string;
+    description: string;
+    quantity: number;
+    unit?: string;
+    unitPrice: number;
+    actualUnitPrice?: number;
+    lineTotal: number;
+    category?: string;
+    store?: string;
+    purchasedAt?: string;
+    purchasedBy?: string;
+  }>;
+  skipped: Array<{ lineId: string; description: string }>;
+  checkOffOrder: string[];
+  buyers: string[];
+  finishedBy: string;
+  finishedAt: string;
+}

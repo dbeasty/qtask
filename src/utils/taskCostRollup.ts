@@ -46,6 +46,7 @@ export function emptyCostRollup(): CostRollupTotals {
     materialsTotal: 0,
     materialsSpent: 0,
     materialsRemaining: 0,
+    materialsEstimate: 0,
     laborCost: 0,
     totalCost: 0,
   };
@@ -55,12 +56,14 @@ export function emptyCostRollup(): CostRollupTotals {
  * The spent/remaining split of a rollup that may predate it (a project's stored
  * trackingRollup written before shopping existed): all of it counts as still to buy.
  */
-function materialSplitOf(rollup: LegacyCostRollup): { spent: number; remaining: number } {
+function materialSplitOf(rollup: LegacyCostRollup): { spent: number; remaining: number; estimate: number } {
   const total = num(rollup.materialsTotal);
   const spent = num(rollup.materialsSpent);
   const remaining =
     rollup.materialsRemaining !== undefined ? num(rollup.materialsRemaining) : Math.max(0, total - spent);
-  return { spent, remaining };
+  // Stored project rollups carry no estimate; their total is the closest stand-in.
+  const estimate = rollup.materialsEstimate !== undefined ? num(rollup.materialsEstimate) : total;
+  return { spent, remaining, estimate };
 }
 
 export function effectiveRates(node: CostNode, projectRates: ProjectRates) {
@@ -83,6 +86,7 @@ export function computeLeafCost(node: CostNode, projectRates: ProjectRates): Cos
     materialsTotal: matTotal,
     materialsSpent: materials.materialsSpent,
     materialsRemaining: materials.materialsRemaining,
+    materialsEstimate: materials.materialsEstimate,
     laborCost,
     totalCost: matTotal + laborCost,
   };
@@ -97,6 +101,7 @@ export function sumCostRollups(rollups: LegacyCostRollup[]): CostRollupTotals {
       materialsTotal: acc.materialsTotal + rollup.materialsTotal,
       materialsSpent: acc.materialsSpent + split.spent,
       materialsRemaining: acc.materialsRemaining + split.remaining,
+      materialsEstimate: (acc.materialsEstimate ?? 0) + split.estimate,
       laborCost: acc.laborCost + rollup.laborCost,
       totalCost: acc.totalCost + rollup.totalCost,
     };
@@ -140,6 +145,7 @@ export function weightedCostRollup(
     const split = materialSplitOf(child.rollup);
     result.materialsSpent += split.spent * weight;
     result.materialsRemaining += split.remaining * weight;
+    result.materialsEstimate = (result.materialsEstimate ?? 0) + split.estimate * weight;
     result.laborCost += child.rollup.laborCost * weight;
     result.totalCost += child.rollup.totalCost * weight;
   });

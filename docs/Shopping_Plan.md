@@ -1,6 +1,6 @@
 # QTask Shopping — Design & Implementation Plan
 
-Status: **Phase 0 implemented**, **Phase 6a (agent & MCP tools, non-vision) implemented** (see §7); the rest is in progress. Written 2026-12-09 against `feat/kdb-0.9.9` (after v0.1.62). Nothing here is implemented yet.
+Status: **Phases 0, 1, 2, 5 and 6a (agent & MCP tools, non-vision) implemented** (see §7); the rest is in progress. Written 2026-12-09 against `feat/kdb-0.9.9` (after v0.1.62).
 
 Rev 2 (same day): added **photos / camera** for all tasks (§3.5, §5.5, §5.7) and **stores & in-store location** (§3.6, §5.6); phases renumbered.
 
@@ -266,6 +266,7 @@ Each phase ships on its own and leaves the app consistent. **Phase 3 (photos) de
 - Tests: rollup with mixed statuses, positional update on all three stores (memory/Mongo/KDB), subtask-line update with concurrent writer, backward compat of old docs.
 
 ### Phase 1 — Basic shopping list (web)
+Status: **implemented.** "🛒 New shopping list" on the Tasks page; `ShoppingMode` (shopping tasks open in it, "Shop" button on any task and in the materials section) works only through the per-item endpoints, with optimistic check-off, "In cart" section, on hand / skip / edit / remove menu (long-press, right-click or ⋯), grouping by category / store / list order, store filter, optional price on check-off, trip total vs estimate, quick add (paste = many items), who added and bought (lines gain `addedBy`). `POST /api/tasks/:id/shopping/finish-trip` (executor+) logs `shopping_trip` with lines, total, estimate, store, buyers and `checkOffOrder`, then removes purchased and skipped lines (needed and on-hand stay). `POST /api/tasks/:id/shopping/convert-steps` (editor+; done steps become purchased). Tests: `tests/shopping-lists.test.ts`, `tests/shopping-client-helpers.test.ts`.
 - "New shopping list" action; `kind: 'shopping'` progress = satisfied/total.
 - Quick-add parser: done in Phase 0 as `shared/src/shopping.ts` (`parseShoppingItem`, `parseShoppingList`, `shoppingTotals`).
 - Shopping mode component (`client/src/components/ShoppingMode.tsx`), "Shop" button on materials section, "Finish trip" + `shopping_trip` activity (including check-off order).
@@ -290,6 +291,7 @@ Each phase ships on its own and leaves the app consistent. **Phase 3 (photos) de
 - Opt-in on-device "which store am I in" matching (`expo-location`, foreground only).
 
 ### Phase 5 — Project shopping
+Status: **implemented, except photos and store locations / walking order** (those need Phases 3 and 4). `GET /api/projects/:id/shopping` (accessible subtree, merged by description + unit, needed-by = earliest due date of the tasks still needing it, sources with task / subtask path / line id and the viewer's check/edit rights); project **🛒 Shopping** tab, where ticking a merged row patches each source line; estimate / spent / to-buy in `ExpenseTree` and the project tracking summary (`materialsEstimate` is computed per tree, not stored); 🛒 *n* "materials pending" badge on task and subtask rows (warn only, per open question 2). Global **Shopping** view + `GET /api/shopping?store=…`: needed lines everywhere, by store then category; a store filter keeps lines with no store.
 - Aggregation service `GET /api/projects/:id/shopping` (subtree, merge, needed-by) and the project **Shopping** tab, with photos and store locations.
 - Estimate / spent / remaining in `ExpenseTree`; "materials pending" indicator on tasks; project photo gallery (before/after).
 - Global **Shopping** page `GET /api/shopping?store=…`, sorted by that store's walking order.

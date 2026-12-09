@@ -14,11 +14,36 @@ function num(value: number | null | undefined): number {
   return Number.isFinite(n) && n >= 0 ? n : 0;
 }
 
-function materialsTotal(materials: MaterialLine[] | undefined): number {
-  return (materials ?? []).reduce(
-    (sum, line) => sum + num(line.quantity) * num(line.unitPrice),
-    0
-  );
+/**
+ * Same rules as the server (src/utils/materialLine.ts materialCostSplit): bought lines at the
+ * actual price (estimate if none), needed lines at the estimate, on hand / skipped at nothing.
+ */
+export function materialSplit(materials: MaterialLine[] | undefined): {
+  materialsTotal: number;
+  materialsSpent: number;
+  materialsRemaining: number;
+  materialsEstimate: number;
+} {
+  let spent = 0;
+  let remaining = 0;
+  let estimate = 0;
+  for (const line of materials ?? []) {
+    const quantity = num(line.quantity);
+    const status = line.status ?? 'needed';
+    if (status === 'purchased') {
+      spent += quantity * num(line.actualUnitPrice ?? line.unitPrice);
+      estimate += quantity * num(line.unitPrice);
+    } else if (status === 'needed') {
+      remaining += quantity * num(line.unitPrice);
+      estimate += quantity * num(line.unitPrice);
+    }
+  }
+  return {
+    materialsTotal: spent + remaining,
+    materialsSpent: spent,
+    materialsRemaining: remaining,
+    materialsEstimate: estimate,
+  };
 }
 
 function effectiveRates(node: CostNode, projectRates: ProjectRates) {
@@ -31,15 +56,15 @@ function computeLeafCost(node: CostNode, projectRates: ProjectRates): CostRollup
   const rates = effectiveRates(node, projectRates);
   const spent = num(node.hoursSpent);
   const remaining = num(node.hoursRemaining);
-  const matTotal = materialsTotal(node.materials);
+  const materials = materialSplit(node.materials);
   const laborCost = (spent + remaining) * rates.hourlyRate;
 
   return {
     hoursSpent: spent,
     hoursRemaining: remaining,
-    materialsTotal: matTotal,
+    ...materials,
     laborCost,
-    totalCost: matTotal + laborCost,
+    totalCost: materials.materialsTotal + laborCost,
   };
 }
 
@@ -49,6 +74,9 @@ function sumCostRollups(rollups: CostRollupTotals[]): CostRollupTotals {
       hoursSpent: acc.hoursSpent + rollup.hoursSpent,
       hoursRemaining: acc.hoursRemaining + rollup.hoursRemaining,
       materialsTotal: acc.materialsTotal + rollup.materialsTotal,
+      materialsSpent: (acc.materialsSpent ?? 0) + (rollup.materialsSpent ?? 0),
+      materialsRemaining: (acc.materialsRemaining ?? 0) + (rollup.materialsRemaining ?? rollup.materialsTotal),
+      materialsEstimate: (acc.materialsEstimate ?? 0) + (rollup.materialsEstimate ?? rollup.materialsTotal),
       laborCost: acc.laborCost + rollup.laborCost,
       totalCost: acc.totalCost + rollup.totalCost,
     }),
@@ -56,6 +84,9 @@ function sumCostRollups(rollups: CostRollupTotals[]): CostRollupTotals {
       hoursSpent: 0,
       hoursRemaining: 0,
       materialsTotal: 0,
+      materialsSpent: 0,
+      materialsRemaining: 0,
+      materialsEstimate: 0,
       laborCost: 0,
       totalCost: 0,
     }
@@ -201,6 +232,21 @@ function parseOptionalNumber(raw: string): number | undefined {
 
 export function formatMoney(value: number): string {
   return value.toFixed(2);
+}
+
+/**
+ * The estimate / spent / remaining split of a rollup's materials, or null when there are none
+ * or nothing has been bought or set aside yet (then it is just "materials", as before).
+ */
+export function materialsBreakdown(
+  rollup: Pick<CostRollupTotals, 'materialsTotal' | 'materialsSpent' | 'materialsRemaining' | 'materialsEstimate'>
+): { estimate: number; spent: number; remaining: number } | null {
+  const spent = num(rollup.materialsSpent);
+  const remaining = num(rollup.materialsRemaining ?? rollup.materialsTotal);
+  const estimate = num(rollup.materialsEstimate ?? rollup.materialsTotal);
+  if (estimate <= 0 && spent <= 0) return null;
+  if (spent <= 0 && Math.abs(estimate - remaining) < 0.005) return null;
+  return { estimate, spent, remaining };
 }
 
 export function filterNonZeroExpenseNodes(nodes: ExpenseTreeNode[]): ExpenseTreeNode[] {

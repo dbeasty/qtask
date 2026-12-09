@@ -86,10 +86,12 @@ export function computeParentProjectTracking(
 }
 
 export function toStoredTrackingRollup(
-  totals: Omit<ProjectTrackingRollup, 'updatedAt'>
+  totals: Omit<ProjectTrackingRollup, 'updatedAt'> & { materialsEstimate?: number }
 ): ProjectTrackingRollup {
+  // The estimate is computed per tree on read; stored rollups keep the fields sync compares.
+  const { materialsEstimate: _estimate, ...stored } = totals;
   return {
-    ...totals,
+    ...stored,
     updatedAt: new Date().toISOString(),
   };
 }

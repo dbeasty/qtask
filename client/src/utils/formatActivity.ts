@@ -22,6 +22,28 @@ const ACTION_LABELS: Record<string, string> = {
   'comment.added': 'Comment added',
   'comment.updated': 'Comment updated',
   'comment.deleted': 'Comment deleted',
+  'material.added': 'Item added',
+  'material.updated': 'Item updated',
+  'material.removed': 'Item removed',
+  'material.converted_steps': 'Steps converted to shopping items',
+  shopping_trip: 'Shopping trip finished',
+};
+
+function formatShoppingTrip(details: Record<string, unknown>): string {
+  const items = Array.isArray(details.items) ? details.items.length : 0;
+  const skipped = Array.isArray(details.skipped) ? details.skipped.length : 0;
+  const parts = [`${items} item${items === 1 ? '' : 's'} bought`];
+  if (skipped > 0) parts.push(`${skipped} skipped`);
+  if (typeof details.total === 'number') parts.push(details.total.toFixed(2));
+  if (typeof details.store === 'string' && details.store) parts.push(details.store);
+  return parts.join(' · ');
+}
+
+const ITEM_STATUS_LABELS: Record<string, string> = {
+  needed: 'needed',
+  purchased: 'bought',
+  on_hand: 'on hand',
+  skipped: 'skipped',
 };
 
 function humanizeAction(action: string): string {
@@ -53,7 +75,20 @@ export function formatActivityDetails(entry: ActivityEntry): string | null {
   const { action, details } = entry;
   if (!details || Object.keys(details).length === 0) return null;
 
+  if (action === 'shopping_trip') return formatShoppingTrip(details);
+  if (action === 'material.converted_steps' && typeof details.count === 'number') {
+    return `${details.count} step${details.count === 1 ? '' : 's'}`;
+  }
+
   const parts: string[] = [];
+
+  if (action.startsWith('material.')) {
+    if (typeof details.description === 'string' && details.description) parts.push(`"${details.description}"`);
+    if (typeof details.status === 'string') parts.push(ITEM_STATUS_LABELS[details.status] ?? details.status);
+    const path = formatPath(details.path);
+    if (path) parts.push(path);
+    return parts.length > 0 ? parts.join(' · ') : null;
+  }
 
   if (action === 'task.updated' || action === 'subtask.updated') {
     const fields = Object.keys(details).filter((key) => key !== 'path');

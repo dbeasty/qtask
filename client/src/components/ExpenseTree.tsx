@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { ExpenseTreeNode } from '../types';
-import { formatMoney } from '../utils/costRollup';
+import { formatMoney, materialsBreakdown } from '../utils/costRollup';
 
 interface ExpenseTreeProps {
   nodes: ExpenseTreeNode[];
@@ -26,6 +26,7 @@ function ExpenseTreeRow({
   const [expanded, setExpanded] = useState(depth < defaultExpandedDepth);
   const hasChildren = node.children.length > 0;
   const hoursTotal = node.rollup.hoursSpent + node.rollup.hoursRemaining;
+  const materials = materialsBreakdown(node.rollup);
 
   return (
     <div className={`expense-tree-node expense-tree-depth-${depth}`}>
@@ -67,6 +68,13 @@ function ExpenseTreeRow({
           </span>
         )}
       </div>
+      {materials && (
+        <div className="expense-tree-materials" aria-label="Materials estimate, spent and remaining">
+          <span>Materials est {formatMoney(materials.estimate)}</span>
+          <span>spent {formatMoney(materials.spent)}</span>
+          <span>to buy {formatMoney(materials.remaining)}</span>
+        </div>
+      )}
       {hasChildren && expanded && (
         <div className="expense-tree-children">
           {node.children.map((child) => (

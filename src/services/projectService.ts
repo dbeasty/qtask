@@ -293,6 +293,27 @@ export class ProjectService {
     return projects.map((p) => String(p._id));
   }
 
+  /** The user's role on every project they can access, with names (for shopping lists). */
+  async listAccessibleProjectRoles(
+    userId: string
+  ): Promise<Map<string, { role: ProjectRole; name: string; parentId: string | null }>> {
+    const projects = await projectDocs().find(this.accessibleProjectFilter(userId), {
+      select: '_id userId collaborators name parentId',
+    });
+    const roles = new Map<string, { role: ProjectRole; name: string; parentId: string | null }>();
+    for (const project of projects) {
+      const role = resolveRole(project as LeanProject, userId);
+      if (role) {
+        roles.set(String(project._id), {
+          role,
+          name: String(project.name ?? ''),
+          parentId: project.parentId ? String(project.parentId) : null,
+        });
+      }
+    }
+    return roles;
+  }
+
   async getProjectAccess(
     userId: string,
     projectId: string,

@@ -39,6 +39,8 @@ export interface MaterialLineShoppingFields {
   status?: ItemStatus;
   purchasedAt?: Date;
   purchasedBy?: string;
+  /** Who added the line through the per-item endpoint (shared lists show it). */
+  addedBy?: string;
   note?: string;
   url?: string;
 }
@@ -68,12 +70,13 @@ export interface MaterialLineInput {
   status?: ItemStatus | null;
   purchasedAt?: Date | string | null;
   purchasedBy?: string | null;
+  addedBy?: string | null;
   note?: string | null;
   url?: string | null;
 }
 
 /** A partial change to one line, for the per-item endpoints. */
-export type MaterialLinePatch = Partial<Omit<MaterialLineInput, '_id' | 'purchasedBy'>>;
+export type MaterialLinePatch = Partial<Omit<MaterialLineInput, '_id' | 'purchasedBy' | 'addedBy'>>;
 
 export interface LaborLine {
   _id: string;
@@ -96,6 +99,11 @@ export interface CostRollupTotals {
   materialsSpent: number;
   /** Lines still needed, at the estimate. */
   materialsRemaining: number;
+  /**
+   * Lines to buy or bought, all at the estimate (on-hand and skipped lines excluded), to set
+   * against spent + remaining. Computed per tree, not stored on project rollups.
+   */
+  materialsEstimate?: number;
   laborCost: number;
   totalCost: number;
 }

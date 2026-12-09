@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   addSubtask,
   attachTaskAsSubtask,
+  convertStepsToShoppingItems,
   createProject,
   createTask,
   deleteSubtask,
@@ -36,6 +37,8 @@ import { ProjectToolbar } from '../components/ProjectToolbar';
 import { TaskListPanel } from '../components/TaskListPanel';
 import { TaskActivitySection } from '../components/TaskActivitySection';
 import { TaskCommentsSection } from '../components/TaskCommentsSection';
+import { ShoppingMode } from '../components/ShoppingMode';
+import { stepsToShoppingItems } from '../utils/shopping';
 import { type Selection } from '../components/TaskHierarchyTree';
 import type { MaterialLine, Project, Subtask, Task, UpdateTaskInput } from '../types';
 import { toggleTaskDone } from '../utils/taskDoneToggle';
@@ -310,6 +313,8 @@ export function TasksPage({
   const [projectDialogTaskId, setProjectDialogTaskId] = useState<string | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
+  /** Shopping mode replaces the detail form; shopping lists open in it by default. */
+  const [shoppingOpen, setShoppingOpen] = useState(false);
   const lastExternalRefreshKey = useRef(externalRefreshKey);
 
   // A task/subtask being created only exists in the form until submit, so it is
@@ -853,6 +858,13 @@ export function TasksPage({
       ? ''
       : `${selection.taskId}:${selection.kind === 'subtask' ? selection.path.join('/') : ''}`;
 
+  const selectedKind = selection?.kind === 'task' ? selectedTask?.kind : undefined;
+  useEffect(() => {
+    setShoppingOpen(selectedKind === 'shopping');
+    // Only when the selection changes: closing shopping mode on a list must stick.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectionKey]);
+
   const isLeafDetail = detail ? detail.subtasks.length === 0 : false;
   const isParentDetail = detail ? detail.subtasks.length > 0 : false;
 
@@ -971,6 +983,46 @@ export function TasksPage({
     const subtask = findSubtaskByPath(selectedTask.subtasks, selection.path);
     return subtask ? computeTaskCostRollup(subtask, projectRates) : undefined;
   }, [selectedTask, selection, isParentDetail, projectRates]);
+
+  const handleNewShoppingList = async () => {
+    if (!resolvedActiveProjectId) return;
+    confirmLeaveDraft(async () => {
+      closeCreateForms();
+      setSaving(true);
+      setActionError(null);
+      try {
+        const { task } = await createTask({
+          title: 'Groceries',
+          kind: 'shopping',
+          projectId: resolvedActiveProjectId,
+        });
+        setTasks((current) => [task, ...current]);
+        setSelection({ kind: 'task', taskId: task._id });
+        setShoppingOpen(true);
+      } catch (err) {
+        setActionError(err instanceof Error ? err.message : 'Failed to create shopping list');
+      } finally {
+        setSaving(false);
+      }
+    });
+  };
+
+  const handleConvertSteps = async () => {
+    if (!selectedTask) return;
+    const items = stepsToShoppingItems(selectedTask.steps ?? []);
+    if (items.length === 0) return;
+    setSaving(true);
+    setActionError(null);
+    try {
+      const { task } = await convertStepsToShoppingItems(selectedTask._id, { items, kind: 'shopping' });
+      applyTaskUpdate(task);
+      setShoppingOpen(true);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to convert steps');
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const saveTaskDetail = useCallback(
     async (
@@ -1162,6 +1214,16 @@ export function TasksPage({
                     {addSubtaskButtonLabel}
                   </button>
                 ) : null}
+                {taskCanEdit ? (
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={() => void handleNewShoppingList()}
+                    disabled={saving || !resolvedActiveProjectId}
+                  >
+                    🛒 New shopping list
+                  </button>
+                ) : null}
               </>
             }
           />
@@ -1236,7 +1298,46 @@ export function TasksPage({
                   </nav>
                 )}
 
-                <h3 className="panel-title">Task details</h3>
+                {shoppingOpen ? (
+                  <ShoppingMode
+                    key={selectionKey}
+                    task={selectedTask}
+                    path={selection.kind === 'subtask' ? selection.path : []}
+                    project={activeProject}
+                    currentUserId={user?.id}
+                    canEdit={taskCanEdit}
+                    canCheck={taskCanEdit || taskCanUpdateStatus}
+                    onTaskChange={applyTaskUpdate}
+                    onClose={() => setShoppingOpen(false)}
+                  />
+                ) : (
+                <>
+                <div className="task-detail-header">
+                  <h3 className="panel-title">Task details</h3>
+                  <div className="task-detail-header-actions">
+                    {selection.kind === 'task' &&
+                      taskCanEdit &&
+                      (selectedTask.steps ?? []).some((step) => step._id && step.text.trim()) && (
+                        <button
+                          type="button"
+                          className="secondary-button"
+                          disabled={saving}
+                          onClick={() => void handleConvertSteps()}
+                          title="Turn this task's steps into shopping items"
+                        >
+                          Convert steps to shopping items
+                        </button>
+                      )}
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      onClick={() => setShoppingOpen(true)}
+                      title="Open the in-store shopping view for this item's materials"
+                    >
+                      🛒 Shop
+                    </button>
+                  </div>
+                </div>
 
                 <TaskForm
                   key={selectionKey}
@@ -1276,7 +1377,10 @@ export function TasksPage({
                   disabled={!taskCanEdit}
                   statusEditable={taskCanUpdateStatus}
                   autoSave={taskDetailAutoSave}
+                  onOpenShopping={() => setShoppingOpen(true)}
                 />
+                </>
+                )}
 
                 {user && (
                   <TaskCommentsSection

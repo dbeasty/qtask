@@ -637,6 +637,59 @@ tasksRouter.delete('/:id/materials/:lineId', async (req, res, next) => {
   }
 });
 
+const finishTripSchema = z.object({
+  store: z.string().max(120).nullable().optional(),
+});
+
+/** "Finish trip": log bought/skipped lines as a shopping_trip activity and clear them. */
+tasksRouter.post('/:id/shopping/finish-trip', validateBody(finishTripSchema), async (req, res, next) => {
+  try {
+    const userId = getUserId(req);
+    const result = await taskService.finishShoppingTrip(
+      userId,
+      String(req.params.id),
+      materialPath(req.query),
+      req.body
+    );
+    if (!result) {
+      res.status(404).json({ error: 'Task not found' });
+      return;
+    }
+    res.json(result);
+  } catch (error) {
+    next(error);
+  }
+});
+
+const convertStepsSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        stepId: z.string().min(1),
+        description: z.string().trim().min(1).max(500),
+        quantity: z.number().min(0).optional(),
+        unit: z.string().max(32).optional(),
+      })
+    )
+    .max(500),
+  kind: z.literal('shopping').optional(),
+});
+
+/** Turns checklist steps into shopping items (done steps become purchased). */
+tasksRouter.post('/:id/shopping/convert-steps', validateBody(convertStepsSchema), async (req, res, next) => {
+  try {
+    const userId = getUserId(req);
+    const result = await taskService.convertStepsToMaterials(userId, String(req.params.id), req.body);
+    if (!result) {
+      res.status(404).json({ error: 'Task not found' });
+      return;
+    }
+    res.json(result);
+  } catch (error) {
+    next(error);
+  }
+});
+
 tasksRouter.get('/:id/activity', async (req, res, next) => {
   try {
     const userId = getUserId(req);

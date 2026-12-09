@@ -25,6 +25,7 @@ import {
   type DropTarget,
   type DropZone,
 } from '../utils/taskDragDrop';
+import { MaterialsPendingIndicator } from './MaterialsPendingIndicator';
 
 export type TaskSelection = { kind: 'task'; taskId: string };
 export type SubtaskSelection = { kind: 'subtask'; taskId: string; path: string[] };
@@ -291,6 +292,7 @@ function SubtaskTreeNode({
           >
             <span className="task-tree-label-header">
               <span className="subtask-list-title">{subtask.title}</span>
+              <MaterialsPendingIndicator node={subtask} />
             </span>
           </button>
         </div>
@@ -491,6 +493,7 @@ export function TaskHierarchyTree({
                 >
                   <span className="task-tree-label-header">
                     <span className="task-list-title">{task.title}</span>
+                    <MaterialsPendingIndicator node={task} />
                   </span>
                   {hasChildren && (
                     <span className="task-list-meta">{countNestedSubtasks(task.subtasks)} subtasks</span>
