@@ -1299,6 +1299,15 @@ export function TasksPage({
                   </nav>
                 )}
 
+                <TaskPhotosProvider
+                  key={`photos-${selectionKey}`}
+                  taskId={selection.taskId}
+                  subtaskPath={selection.kind === 'subtask' ? selection.path : undefined}
+                  currentUserId={user?.id ?? ''}
+                  canEdit={taskCanEdit}
+                  canUpdateStatus={taskCanUpdateStatus}
+                  refreshKey={externalRefreshKey}
+                >
                 {shoppingOpen ? (
                   <ShoppingMode
                     key={selectionKey}
@@ -1340,15 +1349,6 @@ export function TasksPage({
                   </div>
                 </div>
 
-                <TaskPhotosProvider
-                  key={`photos-${selectionKey}`}
-                  taskId={selection.taskId}
-                  subtaskPath={selection.kind === 'subtask' ? selection.path : undefined}
-                  currentUserId={user?.id ?? ''}
-                  canEdit={taskCanEdit}
-                  canUpdateStatus={taskCanUpdateStatus}
-                  refreshKey={externalRefreshKey}
-                >
                 <TaskForm
                   key={selectionKey}
                   mode="edit"
@@ -1389,10 +1389,10 @@ export function TasksPage({
                   autoSave={taskDetailAutoSave}
                   onOpenShopping={() => setShoppingOpen(true)}
                 />
-                </>
-                )}
 
                 <PhotoStrip />
+                </>
+                )}
                 </TaskPhotosProvider>
 
                 {user && (
