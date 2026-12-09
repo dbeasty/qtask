@@ -117,12 +117,23 @@ export async function executeMcpTool(
   }
 
   if (MCP_WRITE_TOOLS.has(name)) {
+    const args = { ...input };
+    // The proposal runs later, on approve_proposal, without this session's context: pin the
+    // active project now so a default shopping list created then lands in it.
+    if (
+      name === 'add_shopping_items' &&
+      ctx.activeProjectId &&
+      args.taskId == null &&
+      args.projectId == null
+    ) {
+      args.projectId = ctx.activeProjectId;
+    }
     try {
       const { text } = await mcpSessionService.stageWriteTool(
         ctx.userId,
         ctx.sessionId,
         name,
-        input
+        args
       );
       return ok(text);
     } catch (error) {

@@ -6,6 +6,7 @@ export const MCP_READ_TOOLS = new Set([
   'summarize_project',
   'list_projects',
   'get_project_tracking',
+  'get_shopping_list',
 ]);
 
 export const MCP_WRITE_TOOLS = new Set([
@@ -18,6 +19,9 @@ export const MCP_WRITE_TOOLS = new Set([
   'share_task',
   'add_task_link',
   'add_comment',
+  'add_shopping_items',
+  'update_shopping_item',
+  'plan_materials',
 ]);
 
 export const MCP_SESSION_TOOLS = new Set([

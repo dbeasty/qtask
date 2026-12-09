@@ -9,6 +9,11 @@ const WRITE_TOOLS = new Set([
   'share_project',
   'share_task',
   'add_task_link',
+  // Shopping (docs/Shopping_Plan.md §6): per-item writes, approved like any other write.
+  // plan_materials in particular must never write before the user has seen the estimates.
+  'add_shopping_items',
+  'update_shopping_item',
+  'plan_materials',
 ]);
 
 const STAGED_CREATE_TOOLS = new Set(['create_task', 'create_project']);
