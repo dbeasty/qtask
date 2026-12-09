@@ -277,6 +277,12 @@ Status: **implemented.** "🛒 New shopping list" on the Tasks page; `ShoppingMo
 - Persisted React Query mutation queue for offline check-offs, replayed against item-level endpoints.
 
 ### Phase 3 — Photos for every task
+
+**Status: implemented** (branch `claude/shopping-photos-9ad33b`). What landed:
+- Server: `attachments` collection (`src/models/index.ts`, all backends, replicated with its task's scope; the sync hub applies the same role rules as the routes, `src/types/attachment.ts`). Routes in `src/routes/attachments.ts`: `GET|POST /api/tasks/:id/attachments` (multipart `photo` + optional `thumb`, `role`, `path`, `materialLineId`, `caption`, `takenAt`; list filters `role`, `materialLineId`, `path`), `GET|PATCH|DELETE /api/attachments/:id`, `GET /api/attachments/:id/file|thumb`. Sniffed PNG/JPEG/WebP only (415 otherwise), `PHOTO_MAX_BYTES` (10 MB) / `PHOTO_MAX_THUMB_BYTES` (1 MB), metadata stripped without a native library (`src/utils/images.ts`: JPEG APP1/APP13/COM…, PNG text/eXIf, WebP EXIF/XMP). Cascade (`src/services/attachmentCascade.ts`): task, subtask, line and project deletes remove documents and bytes; move/promote/attach/keep-children carry photos along.
+- Web: `client/src/components/photos/` — `TaskPhotosProvider` + `PhotoStrip` on task detail (role filter, camera/file/drag/paste upload, canvas resize 1600 px JPEG 80 % + 320 px thumb), `PhotoViewer` (full screen), `LinePhotoThumb` in the materials editor, `PhotoCaptureButton` for shopping mode's camera-on-check-off.
+- Mobile: `mobile/src/photos/` — `expo-image-picker` + `expo-image-manipulator` (resize, HEIC→JPEG, thumbnail), persisted upload outbox (`expo-file-system`, document directory) retried on reconnect / app foreground, `PhotoStrip` on `TaskDetailScreen`, reusable `PhotoCaptureButton`.
+- Not yet: shopping-mode wiring (reference thumbnails on items, camera on check-off, receipt on Finish trip) — the components are ready for the Phase 1/2 screens; sync changes to a task's tree that arrive from a device do not run the cascade (only the REST paths do); notifications for added photos (§5.5).
 - `attachments` collection + data-layer support on all three stores; add to `src/sync/policy.ts`.
 - Upload route (multer, reuse `detectContentType`, size limit, EXIF stripping), authenticated download/thumbnail routes with project-role checks, cascade delete with task/subtask/line.
 - Web: photo strip on task detail, role filter, capture/drag/paste upload, full-screen viewer; thumbnails in shopping mode.

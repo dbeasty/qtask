@@ -81,6 +81,8 @@ export async function createApp(options?: { connect?: boolean; startWorker?: boo
           'script-src': cspScriptSources,
           'script-src-elem': cspScriptSources,
           'connect-src': cspConnectSources,
+          // Task photos are fetched with the bearer token and shown through blob: object URLs.
+          'img-src': ["'self'", 'data:', 'blob:'],
         },
       },
     })

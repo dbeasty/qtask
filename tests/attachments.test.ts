@@ -190,6 +190,10 @@ describe('task photos', () => {
       assert.ok(stored && !stored.body.includes(Buffer.from(SECRET)));
     }
 
+    // The web client shows them through blob: object URLs, which the page's CSP must allow.
+    const health = await request(app).get('/health').expect(200);
+    assert.match(health.headers['content-security-policy'] ?? '', /img-src 'self' data: blob:/);
+
     await request(app).get(`/api/attachments/${photo._id}/file`).expect(401);
     await request(app).get(`/api/attachments/${photo._id}/file`).set(auth(outsider)).expect(404);
     await request(app).get(`/api/attachments/${photo._id}`).set(auth(outsider)).expect(404);
