@@ -19,6 +19,7 @@ import { RegisterPage } from './pages/RegisterPage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { TasksPage } from './pages/TasksPage';
 import { SearchPage } from './pages/SearchPage';
+import { ShoppingPage } from './pages/ShoppingPage';
 import { DevicesPage } from './pages/DevicesPage';
 import { localSync } from './api/localSync';
 import type { Selection } from './components/TaskHierarchyTree';
@@ -49,7 +50,7 @@ import {
 import '../../shared/theme-tokens.css';
 import './styles.css';
 
-type View = 'projects' | 'agent' | 'tasks' | 'search' | 'help' | 'about' | 'devices';
+type View = 'projects' | 'agent' | 'tasks' | 'shopping' | 'search' | 'help' | 'about' | 'devices';
 
 interface SessionRestore {
   tasks?: {
@@ -700,6 +701,13 @@ export function App() {
             >
               Tasks
             </button>
+            <button
+              type="button"
+              className={view === 'shopping' ? 'nav-active' : ''}
+              onClick={() => setAppView('shopping')}
+            >
+              Shopping
+            </button>
             {local ? (
               <button
                 type="button"
@@ -786,6 +794,17 @@ export function App() {
             newProjectRequest={newProjectRequest}
             restoredListExpanded={sessionRestore?.projects?.listExpanded}
             onSessionRestoreConsumed={sessionRestore ? handleSessionRestoreConsumed : undefined}
+          />
+        ) : view === 'shopping' ? (
+          <ShoppingPage
+            refreshKey={tasksVersion}
+            onOpenTask={(taskId, path, projectId) => {
+              if (projectId) setActiveProjectId(projectId);
+              setPendingTaskSelection(
+                path.length === 0 ? { kind: 'task', taskId } : { kind: 'subtask', taskId, path }
+              );
+              setAppView('tasks');
+            }}
           />
         ) : view === 'search' ? (
           <SearchPage

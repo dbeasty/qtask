@@ -175,6 +175,8 @@ interface TaskFormBaseProps {
    * parent uses this to mirror unsaved work into a local draft.
    */
   onValuesChange?: (values: TaskFormValues) => void;
+  /** Opens shopping mode over this item's materials (the materials section's "Shop" button). */
+  onOpenShopping?: () => void;
 }
 
 interface TaskFormSubmitProps extends TaskFormBaseProps {
@@ -220,6 +222,7 @@ export function TaskForm(props: TaskFormProps) {
     onProjectRateChange,
     onUserRateChange,
     onValuesChange,
+    onOpenShopping,
     autoSave,
   } = props;
 
@@ -659,6 +662,7 @@ export function TaskForm(props: TaskFormProps) {
                 }
                 onCommit={autoSave ? flushAutoSave : undefined}
                 disabled={fieldsDisabled}
+                onShop={onOpenShopping}
               />
             </>
           )}

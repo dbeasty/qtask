@@ -4,6 +4,7 @@ import { getUserId } from '../middleware/index.js';
 import { validateBody } from '../middleware/validate.js';
 import { projectService } from '../services/projectService.js';
 import { inviteService } from '../services/inviteService.js';
+import { shoppingService } from '../services/shoppingService.js';
 import { COLLABORATOR_ROLES } from '../types/project.js';
 
 export const projectsRouter = Router();
@@ -268,6 +269,16 @@ projectsRouter.get('/:id/tracking', async (req, res, next) => {
     const userId = getUserId(req);
     const tracking = await projectService.getProjectTracking(userId, req.params.id!);
     res.json({ tracking });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/** Every material line in the project subtree, duplicates merged (docs/Shopping_Plan.md §5.3). */
+projectsRouter.get('/:id/shopping', async (req, res, next) => {
+  try {
+    const userId = getUserId(req);
+    res.json(await shoppingService.getProjectShopping(userId, String(req.params.id)));
   } catch (error) {
     next(error);
   }

@@ -26,7 +26,14 @@ import type { StagingContext } from '../types/staging.js';
 import { canDeleteTask, canEditProject, roleAtLeast, type ProjectRole } from '../types/project.js';
 import { HttpError } from '../utils/httpError.js';
 import { applyPercentComplete } from '../utils/percentComplete.js';
-import { applyMaterialPatch, EXECUTOR_MATERIAL_FIELDS, newMaterialLine } from '../utils/materialLine.js';
+import {
+  applyMaterialPatch,
+  EXECUTOR_MATERIAL_FIELDS,
+  lineStatus,
+  newMaterialLine,
+  summarizeShoppingTrip,
+  type ShoppingTripSummary,
+} from '../utils/materialLine.js';
 import { buildSubtaskTree, normalizeLaborLinesInput, normalizeMaterialsInput, normalizeStepsInput, serializeTask, sumLaborHours } from '../utils/serialization.js';
 import { logActivity } from './activityService.js';
 import { enqueueEmbeddingJob } from './embeddingQueue.js';
@@ -1060,6 +1067,129 @@ export class TaskService {
       const [removed] = lines.splice(index, 1);
       return { action: 'material.removed', lineId, details: { description: removed?.description } };
     });
+  }
+
+  /**
+   * "Finish trip" (docs/Shopping_Plan.md §3.4): records the bought and skipped lines in a
+   * `shopping_trip` activity (with the order they were checked off, for walking-order learning
+   * later) and removes them from the list; needed and on-hand lines stay for next time.
+   * Executors may finish a trip they shopped.
+   */
+  async finishShoppingTrip(
+    userId: string,
+    taskId: string,
+    subtaskPath: string[],
+    input: { store?: string | null } = {},
+    source: 'user' | 'ai' = 'user'
+  ) {
+    return withTaskSaveLock(taskId, async () => {
+      const loaded = await this.loadAccessibleTaskWithRole(userId, taskId, 'executor');
+      if (!loaded) return null;
+
+      let trip: ShoppingTripSummary | undefined;
+      const applyUpdate = async (task: typeof loaded.task): Promise<Record<string, unknown>> => {
+        const owner = this.materialOwner(task, subtaskPath);
+        const lines = Array.isArray(owner.materials)
+          ? [...(owner.materials as Array<Record<string, unknown>>)]
+          : [];
+        trip = summarizeShoppingTrip(lines, userId, input.store);
+        if (trip.items.length === 0 && trip.skipped.length === 0) {
+          throw new HttpError(400, 'Nothing bought or skipped yet');
+        }
+        owner.materials = lines.filter((line) => {
+          const status = lineStatus(line);
+          return status !== 'purchased' && status !== 'skipped';
+        });
+        finalizeTaskProgress(task);
+        return {};
+      };
+
+      const { task } = await saveTaskWithVersionRetry(taskId, loaded.task, applyUpdate);
+      const summary = trip!;
+      await logActivity({
+        taskId,
+        userId,
+        action: 'shopping_trip',
+        details: { ...(subtaskPath.length > 0 ? { path: subtaskPath } : {}), ...summary },
+        source,
+      });
+      await this.notifyProjectProgress(this.getDocProjectIds(task));
+      return { task: serializeTask(task), trip: summary };
+    });
+  }
+
+  /**
+   * Turns a task's checklist steps into shopping items (§5.1 "promote"). The client parses each
+   * step's text with the shared quick-add parser and sends the result keyed by step id; done
+   * steps become purchased items. Converted steps are removed in the same save.
+   */
+  async convertStepsToMaterials(
+    userId: string,
+    taskId: string,
+    input: {
+      items: Array<{ stepId: string; description: string; quantity?: number; unit?: string }>;
+      kind?: 'shopping';
+    },
+    source: 'user' | 'ai' = 'user'
+  ) {
+    return withTaskSaveLock(taskId, async () => {
+      const loaded = await this.loadAccessibleTaskWithRole(userId, taskId, 'editor');
+      if (!loaded) return null;
+
+      let converted = 0;
+      const applyUpdate = async (task: typeof loaded.task): Promise<Record<string, unknown>> => {
+        const steps = Array.isArray(task.steps) ? [...(task.steps as Array<Record<string, unknown>>)] : [];
+        const stepsById = new Map(steps.map((step) => [String(step._id), step]));
+        const lines = Array.isArray(task.materials)
+          ? [...(task.materials as unknown as Array<Record<string, unknown>>)]
+          : [];
+        const removed = new Set<string>();
+        for (const item of input.items) {
+          const step = stepsById.get(item.stepId);
+          if (!step || removed.has(item.stepId)) continue;
+          const line = newMaterialLine(
+            {
+              description: item.description || String(step.text ?? ''),
+              quantity: item.quantity ?? 1,
+              unitPrice: 0,
+              unit: item.unit,
+              status: step.done ? 'purchased' : undefined,
+            },
+            userId
+          );
+          lines.push(line as unknown as Record<string, unknown>);
+          removed.add(item.stepId);
+        }
+        converted = removed.size;
+        task.steps = steps.filter((step) => !removed.has(String(step._id))) as typeof task.steps;
+        (task as unknown as Record<string, unknown>).materials = lines;
+        if (input.kind === 'shopping') (task as { kind?: string }).kind = 'shopping';
+        finalizeTaskProgress(task);
+        return {};
+      };
+
+      const { task } = await saveTaskWithVersionRetry(taskId, loaded.task, applyUpdate);
+      if (converted > 0) {
+        await logActivity({
+          taskId,
+          userId,
+          action: 'material.converted_steps',
+          details: { count: converted },
+          source,
+        });
+      }
+      await this.notifyProjectProgress(this.getDocProjectIds(task));
+      return { task: serializeTask(task), converted };
+    });
+  }
+
+  private materialOwner(task: TaskDoc, subtaskPath: string[]): Record<string, unknown> {
+    const owner =
+      subtaskPath.length === 0
+        ? (task as unknown as Record<string, unknown>)
+        : (this.findSubtaskByPath(task.subtasks, subtaskPath) as unknown as Record<string, unknown> | null);
+    if (!owner) throw new HttpError(404, 'Subtask not found');
+    return owner;
   }
 
   private async changeMaterials(

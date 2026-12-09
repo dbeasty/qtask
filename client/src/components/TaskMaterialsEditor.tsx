@@ -122,6 +122,8 @@ interface TaskMaterialsEditorProps {
   onChange: (updater: (materials: MaterialLine[]) => MaterialLine[]) => void;
   onCommit?: () => void;
   disabled?: boolean;
+  /** Opens shopping mode over these lines. */
+  onShop?: () => void;
 }
 
 export function TaskMaterialsEditor({
@@ -129,6 +131,7 @@ export function TaskMaterialsEditor({
   onChange,
   onCommit,
   disabled = false,
+  onShop,
 }: TaskMaterialsEditorProps) {
   const [focusClientKey, setFocusClientKey] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -195,6 +198,11 @@ export function TaskMaterialsEditor({
         {!disabled && (
           <button type="button" className="primary-button task-steps-add" onClick={addLine}>
             + Add materials
+          </button>
+        )}
+        {onShop && materials.some((line) => line.description.trim() && line._id && isPersistedId(line._id)) && (
+          <button type="button" className="secondary-button task-materials-shop" onClick={onShop}>
+            🛒 Shop
           </button>
         )}
       </div>

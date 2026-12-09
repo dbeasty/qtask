@@ -36,6 +36,8 @@ export interface MaterialLine {
   status?: ItemStatus;
   purchasedAt?: string;
   purchasedBy?: string;
+  /** Who added the line (per-item adds only). */
+  addedBy?: string;
   note?: string;
   url?: string;
 }
@@ -95,6 +97,8 @@ export interface CostRollupTotals {
   materialsSpent?: number;
   /** Lines still needed, at the estimate. */
   materialsRemaining?: number;
+  /** Needed and purchased lines at the estimate (on hand / skipped excluded). Per tree, not stored. */
+  materialsEstimate?: number;
   laborCost: number;
   totalCost: number;
 }

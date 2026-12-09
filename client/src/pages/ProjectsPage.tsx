@@ -25,8 +25,9 @@ import { ProjectHierarchyTree } from '../components/ProjectHierarchyTree';
 import { ProjectRoleIndicator } from '../components/ProjectRoleIndicator';
 import { TaskSplitInput } from '../components/TaskSplitInput';
 import { ExpenseTree } from '../components/ExpenseTree';
+import { ProjectShoppingPanel } from '../components/ProjectShoppingPanel';
 import type { CollaboratorRole, ExpenseTreeNode, Project, Task, TaskStatus } from '../types';
-import { filterNonZeroExpenseNodes, formatMoney } from '../utils/costRollup';
+import { filterNonZeroExpenseNodes, formatMoney, materialsBreakdown } from '../utils/costRollup';
 import { getDefaultProject } from '../utils/project';
 import { buildProjectTree } from '../utils/projectTree';
 import { shouldExpandProjectTrackingOnLoad } from '../utils/trackingExpand';
@@ -106,6 +107,7 @@ export function ProjectsPage({
   const [detailProgressShare, setDetailProgressShare] = useState('');
   const [trackingTree, setTrackingTree] = useState<ExpenseTreeNode[]>([]);
   const [trackingOpen, setTrackingOpen] = useState(false);
+  const [detailTab, setDetailTab] = useState<'details' | 'shopping'>('details');
   const [rateDialogOpen, setRateDialogOpen] = useState(false);
   const [rateSaving, setRateSaving] = useState(false);
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('idle');
@@ -462,6 +464,10 @@ export function ProjectsPage({
   const projectEffectiveHourlyRate =
     activeProject?.hourlyRate ?? user?.hourlyRate ?? 0;
 
+  const projectMaterials = activeProject?.trackingRollup
+    ? materialsBreakdown(activeProject.trackingRollup)
+    : null;
+
   const handleProgressShareChange = async (value: string) => {
     setDetailProgressShare(value);
     if (!activeProject || !projectCanEdit) return;
@@ -714,7 +720,36 @@ export function ProjectsPage({
 
             {!isCreating && activeProject && (
               <article className="task-detail-panel">
-                <h3 className="panel-title">Project details</h3>
+                <div className="project-detail-tabs" role="tablist" aria-label="Project views">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={detailTab === 'details'}
+                    className={`project-detail-tab${detailTab === 'details' ? ' project-detail-tab-active' : ''}`}
+                    onClick={() => setDetailTab('details')}
+                  >
+                    Project details
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={detailTab === 'shopping'}
+                    className={`project-detail-tab${detailTab === 'shopping' ? ' project-detail-tab-active' : ''}`}
+                    onClick={() => setDetailTab('shopping')}
+                  >
+                    🛒 Shopping
+                  </button>
+                </div>
+                {detailTab === 'shopping' ? (
+                  <ProjectShoppingPanel
+                    key={activeProject._id}
+                    projectId={activeProject._id}
+                    refreshKey={externalRefreshKey}
+                    onOpenTask={onOpenTask}
+                    // Not onProjectsChanged: that refetches the whole page; the panel reloads itself.
+                    onChanged={onTasksChanged}
+                  />
+                ) : (
                 <form className="task-form task-detail-form" onSubmit={(event) => event.preventDefault()}>
                   {saveStatus !== 'idle' && (
                     <p
@@ -835,6 +870,18 @@ export function ProjectsPage({
                             <span>Materials</span>
                             <span>{formatMoney(activeProject.trackingRollup.materialsTotal)}</span>
                           </div>
+                          {projectMaterials && (
+                            <>
+                              <div className="task-cost-summary-row task-cost-summary-sub">
+                                <span>Materials spent</span>
+                                <span>{formatMoney(projectMaterials.spent)}</span>
+                              </div>
+                              <div className="task-cost-summary-row task-cost-summary-sub">
+                                <span>Materials to buy</span>
+                                <span>{formatMoney(projectMaterials.remaining)}</span>
+                              </div>
+                            </>
+                          )}
                           <div className="task-cost-summary-row">
                             <span>Labor</span>
                             <span>{formatMoney(activeProject.trackingRollup.laborCost)}</span>
@@ -886,6 +933,7 @@ export function ProjectsPage({
                     </button>}
                   </div>
                 </form>
+                )}
               </article>
             )}
 
