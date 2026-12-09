@@ -9,13 +9,17 @@
 import type { ReplicatedCollection } from './types.js';
 
 /**
- * Order matters: a comment's scope is inherited from its task, so tasks are captured
- * before comments, and projects before tasks.
+ * Order matters: a comment's (or photo's) scope is inherited from its task, so tasks are
+ * captured before comments and attachments, and projects before tasks.
+ *
+ * `attachments` replicates the photo *documents* only; the image bytes stay in object storage
+ * and are fetched through the authenticated routes (docs/Shopping_Plan.md §4).
  */
 export const REPLICATED_COLLECTIONS: readonly ReplicatedCollection[] = [
   'projects',
   'tasks',
   'comments',
+  'attachments',
   'activities',
   'conversations',
   'notifications',
@@ -76,12 +80,20 @@ export function isDerivedField(coll: ReplicatedCollection, field: string): boole
 export const userScope = (userId: string): string => `u:${userId}`;
 export const projectScope = (projectId: string): string => `p:${projectId}`;
 
+/** The user a document belongs to: `userId`, or `createdBy` for attachments. */
+export function ownerOf(doc: Record<string, unknown> | null | undefined): string | undefined {
+  if (!doc) return undefined;
+  if (typeof doc.userId === 'string' && doc.userId) return doc.userId;
+  if (typeof doc.createdBy === 'string' && doc.createdBy) return doc.createdBy;
+  return undefined;
+}
+
 type Lookup = (coll: ReplicatedCollection, id: string) => string | undefined;
 
 /**
  * The scope a document belongs to. Project documents and the tasks in them are shared
  * with the project's members, so they live in `p:<projectId>`; everything else is the
- * owner's. Comments and activities follow their task; `lookup` resolves a task's
+ * owner's. Comments, attachments and activities follow their task; `lookup` resolves a task's
  * scope from the sync records, and a missing task falls back to the author's scope.
  */
 export function computeScope(
@@ -90,7 +102,7 @@ export function computeScope(
   doc: Record<string, unknown>,
   lookup: Lookup
 ): string {
-  const owner = typeof doc.userId === 'string' && doc.userId ? doc.userId : 'unknown';
+  const owner = ownerOf(doc) ?? 'unknown';
   switch (coll) {
     case 'projects':
       return projectScope(id);
@@ -103,6 +115,7 @@ export function computeScope(
       return projectId ? projectScope(projectId) : userScope(owner);
     }
     case 'comments':
+    case 'attachments':
     case 'activities': {
       const taskId = typeof doc.taskId === 'string' ? doc.taskId : undefined;
       return (taskId && lookup('tasks', taskId)) || userScope(owner);
@@ -117,6 +130,7 @@ export const OWNER_FIELDS: Record<ReplicatedCollection, string[]> = {
   projects: ['userId'],
   tasks: ['userId', 'assigneeId'],
   comments: ['userId'],
+  attachments: ['createdBy'],
   activities: ['userId'],
   conversations: ['userId'],
   notifications: ['userId'],

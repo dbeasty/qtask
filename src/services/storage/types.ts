@@ -32,8 +32,11 @@ export class StorageIntegrityError extends Error {
   }
 }
 
-/** Safe keys: feedback/{uuid}.{png|jpg|jpeg|webp} */
-export const STORAGE_KEY_PATTERN = /^feedback\/[0-9a-f-]+\.(png|jpe?g|webp)$/i;
+/**
+ * Safe keys: feedback/{uuid}.{png|jpg|jpeg|webp}, and task photos as
+ * attachments/{uuid}.{ext} with their thumbnail at attachments/{uuid}.thumb.{ext}.
+ */
+export const STORAGE_KEY_PATTERN = /^(feedback\/[0-9a-f-]+|attachments\/[0-9a-f-]+(\.thumb)?)\.(png|jpe?g|webp)$/i;
 
 export function assertSafeStorageKey(key: string): void {
   if (!STORAGE_KEY_PATTERN.test(key)) {

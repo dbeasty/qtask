@@ -157,4 +157,38 @@ describe('hub authorization', () => {
     await as('bob', bob)();
     assert.equal(bob.inner.count('tasks'), 1, 'scope change restarted the pull from the beginning');
   });
+  it('replicates task photos to project members and holds pushes to the photo role rules', async () => {
+    await sharedProject('executor');
+    const task = await hub.store.collection('tasks').create({ userId: 'alice', projectId, title: 'roof' });
+    const photo = (key: string, role: string, createdBy: string) => ({
+      taskId: String(task._id),
+      role,
+      storageKey: `attachments/${key}.jpg`,
+      thumbKey: `attachments/${key}.thumb.jpg`,
+      contentType: 'image/jpeg',
+      width: 1,
+      height: 1,
+      bytes: 1,
+      sha256: key,
+      createdBy,
+    });
+    const reference = await hub.store.collection('attachments').create(photo('aa', 'reference', 'alice'));
+    await hub.engine.capture();
+    await as('bob', bob)();
+    assert.equal(bob.inner.count('attachments'), 1, 'the photo document follows its task to members');
+
+    // An executor may add a purchased photo of their own, but not a reference photo,
+    // and may not edit alice's.
+    await bob.store.collection('attachments').create(photo('bb', 'purchased', 'bob'));
+    const ok = await as('bob', bob)();
+    assert.equal(ok.rejected.length, 0);
+    assert.equal(hub.inner.count('attachments'), 2);
+
+    await bob.store.collection('attachments').create(photo('cc', 'reference', 'bob'));
+    await bob.store.collection('attachments').updateOne({ _id: reference._id }, { $set: { caption: 'mine now' } });
+    const bad = await as('bob', bob)();
+    assert.equal(bad.rejected.length, 2);
+    assert.equal(hub.inner.count('attachments'), 2);
+    assert.equal((await hub.inner.collection('attachments').findById(String(reference._id)))?.caption, undefined);
+  });
 });

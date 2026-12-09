@@ -14,6 +14,7 @@ import { enqueueFeedbackVisionJob } from './feedbackVisionQueue.js';
 import { SCREENSHOT_REJECTION_MESSAGE } from './feedbackVisionService.js';
 import { notificationService } from './notificationService.js';
 import { escapeRegex } from './searchUtils.js';
+import { sniffImageType } from '../utils/images.js';
 import {
   extensionForContentType,
   getObjectStorage,
@@ -57,20 +58,7 @@ function isFeedbackImagesEnabled(): boolean {
 }
 
 function detectContentType(buffer: Buffer, declaredType: string): string | null {
-  if (buffer.length >= 8 && buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
-    return 'image/png';
-  }
-  if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
-    return 'image/jpeg';
-  }
-  if (
-    buffer.length >= 12 &&
-    buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
-    buffer.subarray(8, 12).toString('ascii') === 'WEBP'
-  ) {
-    return 'image/webp';
-  }
-  return ALLOWED_IMAGE_TYPES.has(declaredType) ? declaredType : null;
+  return sniffImageType(buffer) ?? (ALLOWED_IMAGE_TYPES.has(declaredType) ? declaredType : null);
 }
 
 function validateAttachment(file: FeedbackAttachmentInput): FeedbackAttachmentInput {

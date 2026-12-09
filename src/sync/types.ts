@@ -10,6 +10,7 @@ export type ReplicatedCollection =
   | 'projects'
   | 'tasks'
   | 'comments'
+  | 'attachments'
   | 'activities'
   | 'conversations'
   | 'notifications';

@@ -15,6 +15,7 @@
  */
 
 import type { PendingProposal } from '../types/conversation.js';
+import type { PhotoRole } from '../types/attachment.js';
 
 export interface StoredDoc {
   _id: string;
@@ -110,6 +111,25 @@ export interface CommentDoc extends TimestampedDoc {
   body: string;
   parentId?: string;
   editedAt?: Date;
+}
+
+/** A photo on a task (src/services/attachmentService.ts). */
+export interface AttachmentDoc extends TimestampedDoc {
+  taskId: string;
+  subtaskPath?: string[];
+  materialLineId?: string;
+  storeLocationId?: string;
+  role: PhotoRole;
+  storageKey: string;
+  thumbKey: string;
+  contentType: 'image/jpeg' | 'image/png' | 'image/webp';
+  width: number;
+  height: number;
+  bytes: number;
+  sha256: string;
+  caption?: string;
+  takenAt?: Date;
+  createdBy: string;
 }
 
 export interface ActivityDoc extends CreatedDoc {

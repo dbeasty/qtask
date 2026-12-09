@@ -496,7 +496,7 @@ describe('pushdown against a real kdb-service', { skip }, () => {
 function collectionFor(modelName: string): string | undefined {
   const lower = modelName.charAt(0).toLowerCase() + modelName.slice(1);
   const map: Record<string, string> = {
-    user: 'users', task: 'tasks', project: 'projects', comment: 'comments', activity: 'activities',
+    user: 'users', task: 'tasks', project: 'projects', comment: 'comments', attachment: 'attachments', activity: 'activities',
     conversation: 'conversations', notification: 'notifications', invite: 'invites', feedback: 'feedback',
     feedbackVisionJob: 'feedbackVisionJobs', embeddingJob: 'embeddingJobs', llmCallMetric: 'llmCallMetrics',
     llmDailyMetric: 'llmDailyMetrics', adminAudit: 'adminAudits', mcpApiKey: 'mcpApiKeys', mcpSession: 'mcpSessions',
