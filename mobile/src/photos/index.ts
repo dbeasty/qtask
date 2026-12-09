@@ -1,4 +1,4 @@
 export { PhotoStrip } from './PhotoStrip';
-export { PhotoCaptureButton } from './PhotoCaptureButton';
+export { askAndCapture, captureAndQueue, PhotoCaptureButton, type CaptureTarget } from './PhotoCaptureButton';
 export { AuthedImage } from './AuthedImage';
 export { getPhotoOutbox, queuePhoto, useOutboxEntries } from './photoOutbox';

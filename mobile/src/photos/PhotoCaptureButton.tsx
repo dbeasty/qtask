@@ -42,25 +42,59 @@ async function pick(source: 'camera' | 'library'): Promise<ImagePicker.ImagePick
   return result.assets[0];
 }
 
+export interface CaptureTarget {
+  taskId: string;
+  role: PhotoRole;
+  subtaskPath?: string[];
+  materialLineId?: string;
+  caption?: string;
+}
+
+/**
+ * Takes or picks one photo and queues it. Resolves true when a photo was queued, false when the
+ * user cancelled or said no to access; failures are shown in an alert.
+ */
+export async function captureAndQueue(target: CaptureTarget, from: 'camera' | 'library'): Promise<boolean> {
+  try {
+    const asset = await pick(from);
+    if (!asset) return false;
+    const prepared = await preparePhoto(asset);
+    await queuePhoto(prepared, {
+      taskId: target.taskId,
+      role: target.role,
+      subtaskPath: target.subtaskPath ?? [],
+      materialLineId: target.materialLineId,
+      ...(target.caption ? { caption: target.caption } : {}),
+      takenAt: new Date().toISOString(),
+    });
+    return true;
+  } catch (error) {
+    Alert.alert('Could not add the photo', error instanceof Error ? error.message : String(error));
+    return false;
+  }
+}
+
+/** Asks camera or library, then captureAndQueue. For callers that are not a button (an action sheet). */
+export function askAndCapture(target: CaptureTarget, title = 'Add photo', onQueued?: () => void) {
+  const run = (from: 'camera' | 'library') =>
+    void captureAndQueue(target, from).then((queued) => {
+      if (queued) onQueued?.();
+    });
+  Alert.alert(title, undefined, [
+    { text: 'Take photo', onPress: () => run('camera') },
+    { text: 'Choose from library', onPress: () => run('library') },
+    { text: 'Cancel', style: 'cancel' },
+  ]);
+}
+
 export function PhotoCaptureButton({ taskId, role, subtaskPath, materialLineId, label = 'Add photo', source, style, onQueued }: Props) {
   const [busy, setBusy] = useState(false);
+  const target: CaptureTarget = { taskId, role, subtaskPath, materialLineId };
 
   const capture = async (from: 'camera' | 'library') => {
     setBusy(true);
     try {
-      const asset = await pick(from);
-      if (!asset) return;
-      const prepared = await preparePhoto(asset);
-      await queuePhoto(prepared, {
-        taskId,
-        role,
-        subtaskPath: subtaskPath ?? [],
-        materialLineId,
-        takenAt: new Date().toISOString(),
-      });
-      onQueued?.();
-    } catch (error) {
-      Alert.alert('Could not add the photo', error instanceof Error ? error.message : String(error));
+      if (await captureAndQueue(target, from)) onQueued?.();
     } finally {
       setBusy(false);
     }

@@ -16,6 +16,8 @@ import { ShoppingEditModal, type ShoppingEditValues } from '../components/shoppi
 import { ShoppingItemActions } from '../components/shopping/ShoppingItemActions';
 import { ShoppingItemRow } from '../components/shopping/ShoppingItemRow';
 import { PriceModal } from '../components/shopping/PriceModal';
+import { askAndCapture, getPhotoOutbox, PhotoCaptureButton } from '../photos';
+import { usePhotoAccess } from '../photos/usePhotoAccess';
 import { flushShoppingOutbox, shoppingOutbox, useOutboxSnapshot, useShoppingActions } from '../shopping/shoppingSync';
 import {
   applyPendingOps,
@@ -40,6 +42,7 @@ export function ShoppingModeScreen({ route, navigation }: any) {
   });
   const outbox = useOutboxSnapshot();
   const actions = useShoppingActions(taskId);
+  const photoAccess = usePhotoAccess(task);
 
   const [quickAdd, setQuickAdd] = useState('');
   const [groupBy, setGroupBy] = useState<GroupBy>('category');
@@ -141,11 +144,31 @@ export function ShoppingModeScreen({ route, navigation }: any) {
     setEditing(null);
   };
 
+  const takeItemPhoto = (item: ShoppingLine) => {
+    // A shot of what was bought; before that, editors can add a reference ("get this one").
+    const role = item.line.status === 'purchased' ? 'purchased' : photoAccess.canEdit ? 'reference' : null;
+    if (!role) {
+      Alert.alert('Photo of it', 'Put the item in the cart first, then take its photo.');
+      return;
+    }
+    // After the sheet has gone, so the camera is not presented over a closing modal.
+    setTimeout(
+      () => askAndCapture({ taskId, role, subtaskPath: item.path, materialLineId: item.line._id }, 'Photo of it'),
+      400
+    );
+  };
+
   const finishTrip = useMutation({
     mutationFn: async () => {
       await flushShoppingOutbox();
       if (shoppingOutbox.ops.some((o) => o.taskId === taskId)) {
         throw new Error('Some changes are still waiting for signal. Try again once they are saved.');
+      }
+      // Finishing removes bought lines; an item photo still queued would then have no line to go to.
+      const photos = getPhotoOutbox();
+      await photos.flush({ force: true }).catch(() => undefined);
+      if (photos.entries().some((e) => e.taskId === taskId && e.materialLineId && !e.failed)) {
+        throw new Error('Some item photos are still waiting for signal. Try again once they are uploaded.');
       }
       return finishShoppingTrip(taskId, activeStore ? { store: activeStore } : {});
     },
@@ -336,15 +359,20 @@ export function ShoppingModeScreen({ route, navigation }: any) {
         )}
         ListFooterComponent={
           canFinish ? (
-            <TouchableOpacity
-              style={[styles.finishButton, finishTrip.isPending && styles.disabled]}
-              disabled={finishTrip.isPending}
-              onPress={confirmFinish}
-              accessibilityRole="button"
-              accessibilityLabel="Finish trip"
-            >
-              <Text style={styles.finishText}>{finishTrip.isPending ? 'Finishing…' : 'Finish trip'}</Text>
-            </TouchableOpacity>
+            <View>
+              {photoAccess.canUpdateStatus && (
+                <PhotoCaptureButton taskId={taskId} role="receipt" label="Receipt photo" style={styles.receiptButton} />
+              )}
+              <TouchableOpacity
+                style={[styles.finishButton, finishTrip.isPending && styles.disabled]}
+                disabled={finishTrip.isPending}
+                onPress={confirmFinish}
+                accessibilityRole="button"
+                accessibilityLabel="Finish trip"
+              >
+                <Text style={styles.finishText}>{finishTrip.isPending ? 'Finishing…' : 'Finish trip'}</Text>
+              </TouchableOpacity>
+            </View>
           ) : null
         }
       />
@@ -356,6 +384,7 @@ export function ShoppingModeScreen({ route, navigation }: any) {
         onPrice={(item) => setPriceFor({ item, checkOff: false })}
         onEdit={(item) => setEditing(item)}
         onDelete={onDelete}
+        onPhoto={photoAccess.canUpdateStatus ? takeItemPhoto : undefined}
       />
       <PriceModal
         item={priceFor?.item ?? null}
@@ -410,6 +439,7 @@ const styles = StyleSheet.create({
   failureText: { color: '#991b1b', fontSize: 13 },
   list: { paddingHorizontal: 12, paddingBottom: 32, flexGrow: 1 },
   sectionHeader: { fontSize: 13, fontWeight: '700', color: '#666', textTransform: 'uppercase', marginTop: 16, marginBottom: 6 },
-  finishButton: { marginTop: 24, backgroundColor: '#16a34a', borderRadius: 12, paddingVertical: 16, alignItems: 'center' },
+  receiptButton: { marginTop: 24, alignSelf: 'center' },
+  finishButton: { marginTop: 12, backgroundColor: '#16a34a', borderRadius: 12, paddingVertical: 16, alignItems: 'center' },
   finishText: { color: '#fff', fontWeight: '700', fontSize: 17 },
 });

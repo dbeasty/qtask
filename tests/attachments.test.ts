@@ -349,6 +349,40 @@ describe('task photos', () => {
       assert.ok(await attachmentDocs().findById(taskPhoto), 'the task photo stays');
     });
 
+    it('finishing a shopping trip keeps the photos of the lines it moves to history', async () => {
+      const task = await createTask(owner, {
+        title: 'Trip photos',
+        projectId,
+        materials: [
+          { description: 'Shingles', quantity: 1, unitPrice: 1 },
+          { description: 'Nails', quantity: 1, unitPrice: 1 },
+        ],
+      });
+      const [shingles, nails] = task.materials;
+      const bought = (await upload(owner, task._id, { role: 'purchased', materialLineId: shingles!._id }).expect(201)).body
+        .attachment._id;
+      const captioned = (
+        await upload(owner, task._id, { role: 'reference', materialLineId: shingles!._id, caption: 'This colour' }).expect(201)
+      ).body.attachment._id;
+      const stillNeeded = (await upload(owner, task._id, { role: 'reference', materialLineId: nails!._id }).expect(201)).body
+        .attachment._id;
+
+      await request(app)
+        .patch(`/api/tasks/${task._id}/materials/${shingles!._id}`)
+        .set(auth(owner))
+        .send({ status: 'purchased' })
+        .expect(200);
+      await request(app).post(`/api/tasks/${task._id}/shopping/finish-trip`).set(auth(owner)).send({}).expect(200);
+
+      const boughtDoc = await attachmentDocs().findById(bought);
+      assert.ok(boughtDoc, 'the purchased photo stays');
+      assert.equal(boughtDoc.materialLineId, undefined, 'unlinked from the finished line');
+      assert.equal(boughtDoc.caption, 'Shingles', 'takes the line description as caption');
+      for (const key of await keysOf(bought)) assert.ok(await storage.get(key), 'bytes kept');
+      assert.equal((await attachmentDocs().findById(captioned))?.caption, 'This colour', 'an existing caption is kept');
+      assert.equal((await attachmentDocs().findById(stillNeeded))?.materialLineId, nails!._id, 'other lines untouched');
+    });
+
     it('deleting a subtask removes its (and its descendants\') photos and bytes; moving one keeps them', async () => {
       const task = await createTask(owner, {
         title: 'Subtask cascade',

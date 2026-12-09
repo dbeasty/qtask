@@ -16,6 +16,7 @@ import {
   type ShoppingGroupBy,
 } from '../utils/shopping';
 import { findSubtaskByPath } from '../utils/taskTree';
+import { LinePhotoThumb, PhotoCaptureButton } from './photos';
 
 const GROUP_BY_KEY = 'qtask.shopping.groupBy';
 const ASK_PRICE_KEY = 'qtask.shopping.askPrice';
@@ -92,6 +93,7 @@ export function ShoppingMode({
   onClose,
 }: ShoppingModeProps) {
   const node = path.length === 0 ? task : findSubtaskByPath(task.subtasks ?? [], path);
+  const photoPath = path.length > 0 ? path : undefined;
   const serverLines = useMemo(
     () => (node?.materials ?? []).filter((line) => line._id && line.description.trim()),
     [node]
@@ -402,6 +404,7 @@ export function ShoppingMode({
               {renderMeta(line)}
             </span>
           </button>
+          <LinePhotoThumb lineId={lineId} />
           {renderPrice(line)}
           {(canCheck || canEdit) && (
             <button
@@ -468,6 +471,17 @@ export function ShoppingMode({
               >
                 Enter price
               </button>
+            )}
+            {canCheck && status === 'purchased' && (
+              <PhotoCaptureButton
+                taskId={task._id}
+                role="purchased"
+                subtaskPath={photoPath}
+                materialLineId={lineId}
+                label="Photo of it"
+                onUploaded={() => setMenuLineId(null)}
+                onError={setError}
+              />
             )}
             {canCheck && status !== 'on_hand' && (
               <button type="button" role="menuitem" onClick={() => setStatus(line, 'on_hand')}>
@@ -681,6 +695,15 @@ export function ShoppingMode({
                   onChange={(event) => setFinishing({ store: event.target.value })}
                 />
               </label>
+              <PhotoCaptureButton
+                taskId={task._id}
+                role="receipt"
+                subtaskPath={photoPath}
+                label="Receipt photo"
+                disabled={finishBusy}
+                onUploaded={() => setNotice('Receipt saved to the task photos')}
+                onError={setError}
+              />
               <button type="submit" className="primary-button" disabled={finishBusy}>
                 {finishBusy ? 'Saving…' : 'Save trip'}
               </button>

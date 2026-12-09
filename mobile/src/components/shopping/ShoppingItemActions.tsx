@@ -11,6 +11,8 @@ interface Props {
   onPrice: (item: ShoppingLine) => void;
   onEdit: (item: ShoppingLine) => void;
   onDelete: (item: ShoppingLine) => void;
+  /** Take a photo of the item (camera on check-off); shown when given. */
+  onPhoto?: (item: ShoppingLine) => void;
 }
 
 const STATUS_ACTIONS: { status: ItemStatus; label: string }[] = [
@@ -21,7 +23,7 @@ const STATUS_ACTIONS: { status: ItemStatus; label: string }[] = [
 ];
 
 /** Bottom sheet of item actions (works the same on iOS and Android). */
-export function ShoppingItemActions({ item, onClose, onStatus, onPrice, onEdit, onDelete }: Props) {
+export function ShoppingItemActions({ item, onClose, onStatus, onPrice, onEdit, onDelete, onPhoto }: Props) {
   const insets = useSafeAreaInsets();
   const current = item?.line.status ?? 'needed';
   const act = (fn: (i: ShoppingLine) => void) => () => {
@@ -41,6 +43,7 @@ export function ShoppingItemActions({ item, onClose, onStatus, onPrice, onEdit, 
           <SheetButton key={a.status} label={a.label} onPress={act((i) => onStatus(i, a.status))} />
         ))}
         <SheetButton label="Set price paid" onPress={act(onPrice)} />
+        {onPhoto && <SheetButton label="📷 Photo of it" onPress={act(onPhoto)} />}
         <SheetButton label="Edit" onPress={act(onEdit)} />
         <SheetButton label="Remove from list" destructive onPress={act(onDelete)} />
         <SheetButton label="Cancel" onPress={onClose} />

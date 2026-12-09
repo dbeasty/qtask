@@ -38,6 +38,7 @@ import { buildSubtaskTree, normalizeLaborLinesInput, normalizeMaterialsInput, no
 import { logActivity } from './activityService.js';
 import {
   deleteAttachmentsForTasks,
+  keepPhotosOfFinishedLines,
   moveAttachments,
   reconcileTaskAttachmentsSafely,
 } from './attachmentCascade.js';
@@ -1138,10 +1139,13 @@ export class TaskService {
         if (trip.items.length === 0 && trip.skipped.length === 0) {
           throw new HttpError(400, 'Nothing bought or skipped yet');
         }
-        owner.materials = lines.filter((line) => {
+        const finished = lines.filter((line) => {
           const status = lineStatus(line);
-          return status !== 'purchased' && status !== 'skipped';
+          return status === 'purchased' || status === 'skipped';
         });
+        owner.materials = lines.filter((line) => !finished.includes(line));
+        // Their photos (a "purchased" shot taken on check-off, a reference photo) stay on the task.
+        await keepPhotosOfFinishedLines(taskId, finished);
         finalizeTaskProgress(task);
         return {};
       };

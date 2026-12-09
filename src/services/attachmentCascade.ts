@@ -79,6 +79,34 @@ export async function moveAttachments(
   }
 }
 
+/**
+ * Keeps the photos of lines that leave the list without being deleted (Finish trip moves bought
+ * and skipped lines to the trip history): each photo stays on the task, unlinked from its line,
+ * and takes the line's description as its caption if it had none, so a "purchased" photo or a
+ * reference shot is still findable after the trip. Must run before the save that drops the lines,
+ * or the cascade in reconcileTaskAttachments would delete them.
+ */
+export async function keepPhotosOfFinishedLines(
+  taskId: string,
+  lines: Array<{ _id?: unknown; description?: unknown }>
+): Promise<void> {
+  const byId = new Map(
+    lines.filter((line) => line._id).map((line) => [String(line._id), String(line.description ?? '').trim()])
+  );
+  if (byId.size === 0) return;
+  const photos = await attachmentDocs().find({ taskId, materialLineId: { $in: [...byId.keys()] } });
+  for (const photo of photos) {
+    const description = byId.get(photo.materialLineId!) ?? '';
+    await attachmentDocs().updateOne(
+      { _id: photo._id },
+      {
+        $unset: { materialLineId: '' },
+        ...(!photo.caption && description ? { $set: { caption: description.slice(0, 500) } } : {}),
+      }
+    );
+  }
+}
+
 type TreeNode = { _id?: unknown; materials?: unknown; subtasks?: unknown };
 
 function lineIdsOf(node: TreeNode): Set<string> {
