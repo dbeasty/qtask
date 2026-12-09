@@ -51,9 +51,29 @@ export function TaskListScreen({ route, navigation }: any) {
     },
   });
 
+  // docs/Shopping_Plan.md §5.1: "New shopping list" creates a kind: 'shopping' task.
+  const createShoppingList = useMutation({
+    mutationFn: () => createTask({ title: 'Groceries', kind: 'shopping', projectId: projectId ?? undefined }),
+    onSuccess: (task) => {
+      invalidate();
+      navigation.navigate('ShoppingMode', { taskId: task._id });
+    },
+  });
+
   React.useLayoutEffect(() => {
-    navigation.setOptions({ title: projectName ?? 'All tasks' });
-  }, [navigation, projectName]);
+    navigation.setOptions({
+      title: projectName ?? 'All tasks',
+      headerRight: () => (
+        <TouchableOpacity
+          onPress={() => !createShoppingList.isPending && createShoppingList.mutate()}
+          accessibilityRole="button"
+          accessibilityLabel="New shopping list"
+        >
+          <Text style={styles.headerButton}>New list</Text>
+        </TouchableOpacity>
+      ),
+    });
+  }, [navigation, projectName, createShoppingList]);
 
   if (isLoading) {
     return (
@@ -87,7 +107,9 @@ export function TaskListScreen({ route, navigation }: any) {
         renderItem={({ item }: { item: Task }) => (
           <TouchableOpacity
             style={styles.row}
-            onPress={() => navigation.navigate('TaskDetail', { taskId: item._id })}
+            onPress={() =>
+              navigation.navigate(item.kind === 'shopping' ? 'ShoppingMode' : 'TaskDetail', { taskId: item._id })
+            }
             accessibilityRole="button"
             accessibilityLabel={`Open task ${item.title}`}
           >
@@ -177,4 +199,5 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   addButtonText: { color: '#fff', fontWeight: '600' },
+  headerButton: { color: '#2563eb', fontSize: 16 },
 });

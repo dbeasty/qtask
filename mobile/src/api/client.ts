@@ -3,6 +3,9 @@ import type {
   AuthUser,
   CreateTaskInput,
   LoginResult,
+  MaterialChangeResult,
+  MaterialLineCreate,
+  MaterialLinePatch,
   Project,
   ProjectInvite,
   SearchResults,
@@ -205,4 +208,46 @@ export async function markNotificationRead(id: string): Promise<void> {
 
 export async function markAllNotificationsRead(): Promise<void> {
   await request('/api/notifications/read-all', { method: 'POST' });
+}
+
+// ---- Shopping: per-item material endpoints (docs/Shopping_Plan.md §4) ----
+
+function materialPathQuery(path?: readonly string[]): string {
+  return path && path.length > 0 ? `?path=${path.map(encodeURIComponent).join(',')}` : '';
+}
+
+export async function addMaterial(
+  taskId: string,
+  input: MaterialLineCreate,
+  path?: readonly string[]
+): Promise<MaterialChangeResult> {
+  return request(`/api/tasks/${taskId}/materials${materialPathQuery(path)}`, { method: 'POST', body: input });
+}
+
+export async function patchMaterial(
+  taskId: string,
+  lineId: string,
+  patch: MaterialLinePatch,
+  path?: readonly string[]
+): Promise<MaterialChangeResult> {
+  return request(`/api/tasks/${taskId}/materials/${lineId}${materialPathQuery(path)}`, {
+    method: 'PATCH',
+    body: patch,
+  });
+}
+
+export async function deleteMaterial(
+  taskId: string,
+  lineId: string,
+  path?: readonly string[]
+): Promise<MaterialChangeResult> {
+  return request(`/api/tasks/${taskId}/materials/${lineId}${materialPathQuery(path)}`, { method: 'DELETE' });
+}
+
+/**
+ * Finishes a shopping trip (records it in history, clears bought/skipped lines). Added by
+ * the web shopping work; older servers answer 404, which callers treat as "not supported".
+ */
+export async function finishShoppingTrip(taskId: string, body: { store?: string } = {}): Promise<{ task: Task }> {
+  return request(`/api/tasks/${taskId}/shopping/finish-trip`, { method: 'POST', body });
 }
