@@ -92,6 +92,8 @@ export interface ProjectDoc extends TimestampedDoc {
     hoursSpent?: number;
     hoursRemaining?: number;
     materialsTotal?: number;
+    materialsSpent?: number;
+    materialsRemaining?: number;
     laborCost?: number;
     trainingCost?: number;
     totalCost?: number;

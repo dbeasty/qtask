@@ -13,6 +13,8 @@ function commentDocs() {
 import type {
   AttachTaskAsSubtaskInput,
   CreateTaskInput,
+  MaterialLineInput,
+  MaterialLinePatch,
   MoveSubtaskInput,
   TaskLink,
   TaskLinkType,
@@ -24,6 +26,7 @@ import type { StagingContext } from '../types/staging.js';
 import { canDeleteTask, canEditProject, roleAtLeast, type ProjectRole } from '../types/project.js';
 import { HttpError } from '../utils/httpError.js';
 import { applyPercentComplete } from '../utils/percentComplete.js';
+import { applyMaterialPatch, EXECUTOR_MATERIAL_FIELDS, newMaterialLine } from '../utils/materialLine.js';
 import { buildSubtaskTree, normalizeLaborLinesInput, normalizeMaterialsInput, normalizeStepsInput, serializeTask, sumLaborHours } from '../utils/serialization.js';
 import { logActivity } from './activityService.js';
 import { enqueueEmbeddingJob } from './embeddingQueue.js';
@@ -183,7 +186,10 @@ function applyTrackingInputFields(
   changes: Record<string, unknown>
 ) {
   if (input.materials !== undefined) {
-    node.materials = normalizeMaterialsInput(input.materials);
+    node.materials = normalizeMaterialsInput(
+      input.materials,
+      Array.isArray(node.materials) ? (node.materials as Record<string, unknown>[]) : []
+    );
     changes.materials = input.materials;
   }
   if (input.laborLines !== undefined) {
@@ -387,6 +393,7 @@ export class TaskService {
       projectIds,
       title: input.title,
       description: input.description,
+      kind: input.kind === 'shopping' ? 'shopping' : undefined,
       steps: normalizeStepsInput(input.steps),
       status: input.status ?? 'todo',
       priority: input.priority ?? 'medium',
@@ -617,6 +624,10 @@ export class TaskService {
           if (input.description !== undefined) {
             task.description = input.description;
             changes.description = input.description;
+          }
+          if (input.kind !== undefined) {
+            (task as { kind?: string }).kind = input.kind === 'shopping' ? 'shopping' : undefined;
+            changes.kind = input.kind;
           }
           if (input.steps !== undefined) {
             task.steps = normalizeStepsInput(input.steps) as typeof task.steps;
@@ -985,6 +996,117 @@ export class TaskService {
       await this.notifyProjectProgress(this.getDocProjectIds(task));
 
       return serializeTask(task);
+    });
+  }
+
+  /**
+   * Per-item shopping changes (docs/Shopping_Plan.md §4). Each call changes one line under the
+   * task's save lock, so two people checking items off the same list never overwrite each
+   * other the way whole-list saves do. `subtaskPath` empty = the task's own lines.
+   *
+   * Editors may add, change and remove lines; executors may only work the list (status,
+   * actual price, purchase time).
+   */
+  async addMaterial(
+    userId: string,
+    taskId: string,
+    subtaskPath: string[],
+    input: MaterialLineInput,
+    source: 'user' | 'ai' = 'user'
+  ) {
+    return this.changeMaterials(userId, taskId, subtaskPath, 'editor', source, (lines) => {
+      const line = newMaterialLine(input, userId);
+      lines.push(line as unknown as Record<string, unknown>);
+      return { action: 'material.added', lineId: String(line._id), details: { description: line.description } };
+    });
+  }
+
+  async updateMaterial(
+    userId: string,
+    taskId: string,
+    subtaskPath: string[],
+    lineId: string,
+    patch: MaterialLinePatch,
+    source: 'user' | 'ai' = 'user'
+  ) {
+    const provided = Object.entries(patch).filter(([, value]) => value !== undefined).map(([key]) => key);
+    if (provided.length === 0) throw new HttpError(400, 'Nothing to update');
+    const executorOnly = provided.every((key) => EXECUTOR_MATERIAL_FIELDS.has(key));
+    return this.changeMaterials(
+      userId,
+      taskId,
+      subtaskPath,
+      executorOnly ? 'executor' : 'editor',
+      source,
+      (lines) => {
+        const line = lines.find((candidate) => String(candidate._id) === lineId);
+        if (!line) throw new HttpError(404, 'Material line not found');
+        applyMaterialPatch(line, patch, userId);
+        return { action: 'material.updated', lineId, details: { description: line.description, ...patch } };
+      }
+    );
+  }
+
+  async deleteMaterial(
+    userId: string,
+    taskId: string,
+    subtaskPath: string[],
+    lineId: string,
+    source: 'user' | 'ai' = 'user'
+  ) {
+    return this.changeMaterials(userId, taskId, subtaskPath, 'editor', source, (lines) => {
+      const index = lines.findIndex((candidate) => String(candidate._id) === lineId);
+      if (index < 0) throw new HttpError(404, 'Material line not found');
+      const [removed] = lines.splice(index, 1);
+      return { action: 'material.removed', lineId, details: { description: removed?.description } };
+    });
+  }
+
+  private async changeMaterials(
+    userId: string,
+    taskId: string,
+    subtaskPath: string[],
+    minRole: ProjectRole,
+    source: 'user' | 'ai',
+    mutate: (lines: Array<Record<string, unknown>>) => {
+      action: string;
+      lineId: string;
+      details: Record<string, unknown>;
+    }
+  ) {
+    return withTaskSaveLock(taskId, async () => {
+      const loaded = await this.loadAccessibleTaskWithRole(userId, taskId, minRole);
+      if (!loaded) return null;
+
+      let outcome: ReturnType<typeof mutate> | undefined;
+      const applyUpdate = async (task: typeof loaded.task): Promise<Record<string, unknown>> => {
+        const owner =
+          subtaskPath.length === 0
+            ? (task as unknown as Record<string, unknown>)
+            : (this.findSubtaskByPath(task.subtasks, subtaskPath) as unknown as Record<string, unknown> | null);
+        if (!owner) throw new HttpError(404, 'Subtask not found');
+        const lines = Array.isArray(owner.materials)
+          ? [...(owner.materials as Array<Record<string, unknown>>)]
+          : [];
+        outcome = mutate(lines);
+        owner.materials = lines;
+        finalizeTaskProgress(task);
+        return outcome.details;
+      };
+
+      const { task } = await saveTaskWithVersionRetry(taskId, loaded.task, applyUpdate);
+      const result = outcome!;
+
+      await logActivity({
+        taskId,
+        userId,
+        action: result.action,
+        details: { ...(subtaskPath.length > 0 ? { path: subtaskPath } : {}), lineId: result.lineId, ...result.details },
+        source,
+      });
+      await this.notifyProjectProgress(this.getDocProjectIds(task));
+
+      return { task: serializeTask(task), lineId: result.lineId };
     });
   }
 

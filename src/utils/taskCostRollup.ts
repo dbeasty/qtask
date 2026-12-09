@@ -1,5 +1,6 @@
 import type { CostRollupTotals, MaterialLine, ProjectRates } from '../types/task.js';
 import { normalizeShares, type PercentCompleteNode } from './percentComplete.js';
+import { materialCostSplit, serializeMaterialLine } from './materialLine.js';
 
 export interface CostNode {
   title?: string;
@@ -38,11 +39,28 @@ function num(value: number | null | undefined): number {
   return Number.isFinite(n) && n >= 0 ? n : 0;
 }
 
-function materialsTotal(materials: MaterialLine[] | undefined): number {
-  return (materials ?? []).reduce(
-    (sum, line) => sum + num(line.quantity) * num(line.unitPrice),
-    0
-  );
+export function emptyCostRollup(): CostRollupTotals {
+  return {
+    hoursSpent: 0,
+    hoursRemaining: 0,
+    materialsTotal: 0,
+    materialsSpent: 0,
+    materialsRemaining: 0,
+    laborCost: 0,
+    totalCost: 0,
+  };
+}
+
+/**
+ * The spent/remaining split of a rollup that may predate it (a project's stored
+ * trackingRollup written before shopping existed): all of it counts as still to buy.
+ */
+function materialSplitOf(rollup: LegacyCostRollup): { spent: number; remaining: number } {
+  const total = num(rollup.materialsTotal);
+  const spent = num(rollup.materialsSpent);
+  const remaining =
+    rollup.materialsRemaining !== undefined ? num(rollup.materialsRemaining) : Math.max(0, total - spent);
+  return { spent, remaining };
 }
 
 export function effectiveRates(node: CostNode, projectRates: ProjectRates) {
@@ -55,35 +73,34 @@ export function computeLeafCost(node: CostNode, projectRates: ProjectRates): Cos
   const rates = effectiveRates(node, projectRates);
   const spent = num(node.hoursSpent);
   const remaining = num(node.hoursRemaining);
-  const matTotal = materialsTotal(node.materials);
+  const materials = materialCostSplit(node.materials);
+  const matTotal = materials.materialsTotal;
   const laborCost = (spent + remaining) * rates.hourlyRate;
 
   return {
     hoursSpent: spent,
     hoursRemaining: remaining,
     materialsTotal: matTotal,
+    materialsSpent: materials.materialsSpent,
+    materialsRemaining: materials.materialsRemaining,
     laborCost,
     totalCost: matTotal + laborCost,
   };
 }
 
-export function sumCostRollups(rollups: CostRollupTotals[]): CostRollupTotals {
-  return rollups.reduce(
-    (acc, rollup) => ({
+export function sumCostRollups(rollups: LegacyCostRollup[]): CostRollupTotals {
+  return rollups.reduce<CostRollupTotals>((acc, rollup) => {
+    const split = materialSplitOf(rollup);
+    return {
       hoursSpent: acc.hoursSpent + rollup.hoursSpent,
       hoursRemaining: acc.hoursRemaining + rollup.hoursRemaining,
       materialsTotal: acc.materialsTotal + rollup.materialsTotal,
+      materialsSpent: acc.materialsSpent + split.spent,
+      materialsRemaining: acc.materialsRemaining + split.remaining,
       laborCost: acc.laborCost + rollup.laborCost,
       totalCost: acc.totalCost + rollup.totalCost,
-    }),
-    {
-      hoursSpent: 0,
-      hoursRemaining: 0,
-      materialsTotal: 0,
-      laborCost: 0,
-      totalCost: 0,
-    }
-  );
+    };
+  }, emptyCostRollup());
 }
 
 export function computeTaskCostRollup(node: CostNode, projectRates: ProjectRates): CostRollupTotals {
@@ -96,17 +113,15 @@ export function computeTaskCostRollup(node: CostNode, projectRates: ProjectRates
   return sumCostRollups([own, childTotal]);
 }
 
+/** A rollup that may have been stored before the spent/remaining split existed. */
+export type LegacyCostRollup = Omit<CostRollupTotals, 'materialsSpent' | 'materialsRemaining'> &
+  Partial<Pick<CostRollupTotals, 'materialsSpent' | 'materialsRemaining'>>;
+
 export function weightedCostRollup(
-  children: Array<{ rollup: CostRollupTotals; progressShare?: number | null }>
+  children: Array<{ rollup: LegacyCostRollup; progressShare?: number | null }>
 ): CostRollupTotals {
   if (children.length === 0) {
-    return {
-      hoursSpent: 0,
-      hoursRemaining: 0,
-      materialsTotal: 0,
-      laborCost: 0,
-      totalCost: 0,
-    };
+    return emptyCostRollup();
   }
 
   const shareNodes: PercentCompleteNode[] = children.map((child) => ({
@@ -115,19 +130,16 @@ export function weightedCostRollup(
   }));
   const shares = normalizeShares(shareNodes);
 
-  const result: CostRollupTotals = {
-    hoursSpent: 0,
-    hoursRemaining: 0,
-    materialsTotal: 0,
-    laborCost: 0,
-    totalCost: 0,
-  };
+  const result = emptyCostRollup();
 
   children.forEach((child, index) => {
     const weight = (shares[index] ?? 0) / 100;
     result.hoursSpent += child.rollup.hoursSpent * weight;
     result.hoursRemaining += child.rollup.hoursRemaining * weight;
     result.materialsTotal += child.rollup.materialsTotal * weight;
+    const split = materialSplitOf(child.rollup);
+    result.materialsSpent += split.spent * weight;
+    result.materialsRemaining += split.remaining * weight;
     result.laborCost += child.rollup.laborCost * weight;
     result.totalCost += child.rollup.totalCost * weight;
   });
@@ -137,15 +149,7 @@ export function weightedCostRollup(
 
 function serializeMaterials(raw: unknown): MaterialLine[] {
   if (!Array.isArray(raw)) return [];
-  return raw.map((line) => {
-    const obj = line as Record<string, unknown>;
-    return {
-      _id: String(obj._id ?? ''),
-      description: String(obj.description ?? ''),
-      quantity: num(obj.quantity as number),
-      unitPrice: num(obj.unitPrice as number),
-    };
-  });
+  return raw.map((line) => serializeMaterialLine(line as Record<string, unknown>) as unknown as MaterialLine);
 }
 
 function toCostNode(raw: Record<string, unknown>): CostNode {

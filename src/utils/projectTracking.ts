@@ -1,5 +1,6 @@
 import type { ProjectTrackingRollup } from '../types/project.js';
-import type { ProjectRates } from '../types/task.js';
+import type { MaterialLine, ProjectRates } from '../types/task.js';
+import { serializeMaterialLine } from './materialLine.js';
 import {
   buildTaskExpenseTree,
   collectTaskTrackingLines,
@@ -26,12 +27,9 @@ function toCostNodeFromTask(raw: Record<string, unknown>): CostNode {
     hoursSpent: raw.hoursSpent as number | undefined,
     hoursRemaining: raw.hoursRemaining as number | undefined,
     materials: Array.isArray(raw.materials)
-      ? (raw.materials as Array<Record<string, unknown>>).map((line) => ({
-          _id: String(line._id ?? ''),
-          description: String(line.description ?? ''),
-          quantity: Number(line.quantity ?? 0),
-          unitPrice: Number(line.unitPrice ?? 0),
-        }))
+      ? (raw.materials as Array<Record<string, unknown>>).map(
+          (line) => serializeMaterialLine(line) as unknown as MaterialLine
+        )
       : [],
     hourlyRate: raw.hourlyRate as number | undefined,
     progressShare: raw.progressShare as number | undefined,

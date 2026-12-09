@@ -1,0 +1,326 @@
+# QTask Shopping — Design & Implementation Plan
+
+Status: **Phase 0 implemented** (see §7); the rest is in progress. Written 2026-12-09 against `feat/kdb-0.9.9` (after v0.1.62). Nothing here is implemented yet.
+
+Rev 2 (same day): added **photos / camera** for all tasks (§3.5, §5.5, §5.7) and **stores & in-store location** (§3.6, §5.6); phases renumbered.
+
+## 1. Goal
+
+Make buying things a first-class part of getting tasks done, in two flavours that share one model:
+
+| | Grocery shopping | Project shopping (e.g. "Fix the roof") |
+|---|---|---|
+| Shape | A long-lived list, refilled every week | A bill of materials attached to the work |
+| Who | Household, several people adding and checking | Usually one person, maybe a contractor |
+| Where | Phone, in the store, often poor signal | Planned on desktop, bought at the hardware store |
+| Money | Running trip total, rough budget | Estimate vs actual, rolls into project cost |
+| Done means | This trip is finished; the list lives on | Everything bought (or on hand) before the work starts |
+
+The user's framing is the right one: **a grocery list starts as an ordinary task** and grows into "shopping mode" as you use more of it. No separate app or silo.
+
+## 2. What already exists (and why we build on it)
+
+qtask already has most of the skeleton:
+
+- **`MaterialLine`** on every task *and* subtask: `{ _id, description, quantity, unitPrice }` (`src/types/task.ts`, `src/models/index.ts`), edited by `client/src/components/TaskMaterialsEditor.tsx`.
+- **Cost rollup**: `src/utils/taskCostRollup.ts` sums `materialsTotal` up the subtask tree and into projects; shown in `ExpenseTree` on the Projects page; recomputed after sync by `src/sync/derived.ts`.
+- **Steps** (checklist) with `done` flags and progress.
+- **Agent / MCP**: `create_task` and `update_task` already accept `materials` (`src/agent/tools.ts`).
+- **Projects with roles** (`owner/manager/editor/executor/viewer`) — a "Household" project shared with family is just a project.
+- **Mobile client** (Expo) with `TaskDetailScreen`, and the **offline sync engine** (`src/sync`).
+- **Object storage** with three backends — local disk, S3, KDB attachments (`src/services/storage/`) — already used for feedback screenshots, with image type sniffing (`detectContentType` in `src/services/feedbackService.ts`) and multer upload handling (`src/routes/feedback.ts`).
+- **A vision model** on the local Ollama box (`config.ollama.visionModel`, used by `src/services/feedbackVisionService.ts`), so reading a receipt or a shelf tag can run on-prem.
+
+Gaps that matter here: **tasks have no attachments yet** (the PRD lists them, nothing implements them), the **mobile app has no camera/image library** (`mobile/package.json` has no `expo-image-picker`/`expo-camera`), and **sync replicates documents, not file bytes**.
+
+**Decision: a shopping item *is* a `MaterialLine`, extended.** The roof's shingles and the week's milk are the same kind of thing — something with a quantity, maybe a price, that has to be bought. That keeps one editor, one cost rollup, one set of agent tools, and makes "shopping mode" a *view* over any task that has materials rather than a new entity.
+
+## 3. Data model
+
+### 3.1 `MaterialLine` (all new fields optional → existing data stays valid)
+
+```ts
+type ItemStatus = 'needed' | 'purchased' | 'on_hand' | 'skipped';
+
+interface MaterialLine {
+  _id: string;
+  description: string;        // "Architectural shingles", "Milk"
+  quantity: number;           // now decimal (1.5 kg); today the editor parses int
+  unit?: string;              // 'pcs' | 'kg' | 'l' | 'bundle' | 'box' | 'sq ft' | free text
+  unitPrice: number;          // ESTIMATE (existing field, meaning unchanged)
+  actualUnitPrice?: number;   // what it really cost, entered at the shelf / from receipt
+  category?: string;          // aisle / trade grouping: Produce, Dairy, Roofing, Fasteners
+  store?: string;             // preferred store by name; Phase 4 adds Store records (§3.6) matched by name
+  status?: ItemStatus;        // missing = 'needed'
+  purchasedAt?: Date;
+  purchasedBy?: string;       // userId
+  note?: string;              // "the 30-year ones", "lactose free"
+  url?: string;               // product link
+}
+```
+
+- `on_hand` matters for projects ("we already have the ladder") — it counts as satisfied but costs nothing new.
+- `skipped` = "store was out / decided not to" — satisfied for this trip, kept for history.
+
+### 3.2 Task
+
+```ts
+kind?: 'standard' | 'shopping';   // missing = 'standard'
+```
+
+- `kind: 'shopping'` makes the task **open in shopping mode by default** and switches its progress to *items satisfied / items total* (like steps do today). It's a presentation/progress switch, not a different collection.
+- Any `standard` task with materials (the roof) still gets a **"Shop" button** — shopping mode is available everywhere; `kind` only changes the default.
+
+### 3.3 Cost rollup
+
+Extend `CostRollupTotals` with:
+
+- `materialsEstimate` — Σ qty × `unitPrice` for all lines except `on_hand`/`skipped`
+- `materialsSpent` — Σ qty × (`actualUnitPrice ?? unitPrice`) for `purchased` lines
+- `materialsRemaining` — estimate of lines still `needed`
+
+`materialsTotal` keeps its current meaning (= spent + remaining) so existing UI/ExpenseTree keeps working. Remember the `sameTotals` field list in `src/sync/derived.ts` must include the new fields.
+
+### 3.4 Trip history (grocery)
+
+A grocery list is **one long-lived task**, not a task per trip. "Finish trip" does:
+
+1. Writes an `activities` entry `action: 'shopping_trip'` with the purchased lines, store, total, who.
+2. Removes `purchased`/`skipped` lines from the list (they now live in history); `needed` lines stay for next time.
+
+History in `activities` is what powers suggestions later (§7, Phase 7) and needs no new collection — and `activities` is already replicated by sync. The trip entry also records the **order items were checked off**, which §3.6 uses to learn walking order.
+
+### 3.5 Photos (all tasks, not just shopping)
+
+A new **`attachments` collection**, one document per photo — not an array on the task. Arrays are merged as one value (§4), so two people adding photos at once would lose one; separate documents can't collide.
+
+```ts
+type PhotoRole =
+  | 'reference'   // what we're getting: the exact shingle colour, the yogurt brand, the broken part to match
+  | 'purchased'   // what we got
+  | 'receipt'
+  | 'location'    // the shelf / aisle sign
+  | 'progress'    // before / during / after (the roof job itself)
+  | 'general';
+
+interface Attachment {
+  _id: string;
+  taskId: string;
+  subtaskPath?: string[];     // photo on a subtask
+  materialLineId?: string;    // photo on a shopping item
+  storeLocationId?: string;   // photo of where it is in the store (§3.6)
+  role: PhotoRole;
+  storageKey: string;         // full image in ObjectStorage
+  thumbKey: string;           // ~320px thumbnail
+  contentType: 'image/jpeg' | 'image/png' | 'image/webp';
+  width: number; height: number; bytes: number;
+  sha256: string;             // dedupe, and blob sync later (§4)
+  caption?: string;
+  takenAt?: Date;
+  createdBy: string;
+  createdAt: Date;
+}
+```
+
+- **Privacy:** strip EXIF (especially GPS) before storing. Camera photos carry the home address of whoever took them, and these get shared with a household or a contractor.
+- **Size:** resize on the device to ~1600 px long edge, JPEG ~80 %, and make the thumbnail there too. That keeps uploads small on mobile data and means the server needs no native image library. iPhone HEIC is converted on the device (`expo-image-manipulator`).
+- **Access:** served only through an authenticated route that checks the task's project role (viewer can see, editor can add/delete, executor can add `purchased`/`receipt`/`location` photos while shopping). Never public URLs.
+- **Lifecycle:** deleting a task, subtask or line deletes its attachments and their stored bytes. "Finish trip" keeps `purchased`/`receipt` photos attached to the trip's history entry.
+- Add `attachments` to the replicated collections in `src/sync/policy.ts` (scope = the task's project).
+
+### 3.6 Stores and where things are
+
+Two small collections, scoped to a project so a household or a crew shares them:
+
+```ts
+interface Store {
+  _id: string;
+  projectId: string;          // e.g. "Household"
+  name: string;               // "Home Depot — Main St"
+  address?: string;
+  geo?: { lat: number; lng: number };   // optional, user-entered or set "I'm here now"
+  categoryOrder?: string[];   // walking order of categories/aisles, learned or hand-sorted
+  notes?: string;             // "contractor desk at the back, lumber yard outside"
+}
+
+interface StoreLocation {      // "where is X in store Y" — remembered, not per trip
+  _id: string;
+  storeId: string;
+  itemKey: string;            // normalised description: "roofing nails 1-1/4"
+  aisle?: string;             // "24"
+  section?: string;           // "Roofing", "Dairy"
+  bay?: string;               // "B4", shelf "top"
+  note?: string;              // "behind the tarps"
+  updatedBy: string;
+  updatedAt: Date;
+}
+```
+
+- Location is remembered **per store per item**, not on the line: milk is in aisle 3 at one store and aisle 12 at another, and you want it remembered next week.
+- A `location`-role photo can hang off a `StoreLocation` — often faster than typing "aisle 24, bay B4".
+- **Walking order:** each trip records the order items were checked off; after a few trips the store's `categoryOrder` is suggested from that, so the list sorts in the order you actually walk.
+
+## 4. Concurrency (the one non-obvious risk)
+
+Two people in the same store checking items off the shared grocery list is the headline use case, and today it would **lose check-offs**:
+
+- **Online:** the web client sends the *whole* `materials` array on save (`materialsForApi`), so last writer wins.
+- **Offline / device sync:** `src/sync` merges at **top-level field** granularity and treats arrays as atomic — concurrent edits to `materials` → one side wins, the other becomes a `sync_conflict` activity.
+
+Plan:
+
+- **Phase 0 — item-level endpoints.** `PATCH /api/tasks/:id/materials/:lineId` and `POST .../materials` (add), `DELETE .../materials/:lineId`. Implemented as load–modify–save under the existing per-task save lock (`withTaskSaveLock`) plus version-retry save, which covers task and subtask lines alike. Shopping mode only ever uses these, never whole-array saves. This fixes the online case.
+- **Photo bytes and sync.** The sync engine replicates the `attachments` documents but not the image bytes. Online clients upload straight to object storage. A device in local mode (or a phone offline in the store) keeps the image in a local outbox and uploads it, then creates the attachment document. Device-to-device blob transfer over LAN/BLE (fetch missing bytes by `sha256`) is part of Phase 8. Until then a peer shows a "photo not synced yet" placeholder.
+- **Phase 8 — element-level merge in sync** for keyed arrays (`materials`, and `steps` gets it for free): per-element stamps keyed by `_id`, add/remove as per-element tombstones. Until then, document that offline concurrent shopping on the same list may conflict (conflicts are already surfaced in activities, not silently lost).
+
+## 5. UX
+
+### 5.1 Starting simple (grocery as a basic task)
+
+- **"New shopping list"** quick action (web + mobile) → creates a task `kind: 'shopping'`, title "Groceries", in the active project (e.g. "Household").
+- Adding items is a single text box with a forgiving parser: `2 kg apples`, `milk x2`, `eggs` → qty / unit / description. Paste a multi-line list → many items.
+- At this level it looks and behaves like a checklist. Quantity, unit, price, store and category are all optional and hidden until used.
+- **Promote:** any existing task with steps gets "Convert steps to shopping items", so someone who already made a "Groceries" task with steps doesn't start over.
+
+### 5.2 Shopping mode (the in-store view)
+
+Opened from a shopping task, from any task's materials ("Shop"), or from the aggregated lists below.
+
+- Big tap targets; tap = purchased (moves to a collapsed "In cart" section), swipe/long-press for on hand / skipped / edit.
+- Grouped by **category** (aisle order) or **store**; filter "only Home Depot".
+- Optional price entry on check-off → running **trip total vs estimate**.
+- Quick-add bar stays at the top (you always remember something in the store).
+- Shows who added an item and who bought it (shared lists).
+- **Finish trip** button (grocery) → §3.4.
+- Mobile is the primary target here; it must work with flaky signal (React Query persisted mutation queue, then item-level endpoints).
+
+### 5.3 Project shopping (the roof)
+
+- Materials stay on the tasks where they're used: shingles on "Replace shingles", flashing on "Redo chimney flashing", nails on both.
+- **Project → "Shopping" tab**: aggregates every line across the project subtree (derived, not stored).
+  - Merges duplicates by normalized description + unit for display ("Roofing nails — 3 boxes, from 2 tasks"); checking a merged row updates each source line.
+  - **Needed by** = the earliest due date of the tasks using it; sort by that so you buy what blocks the next job first.
+  - Each line links back to its task.
+- **Budget:** `ExpenseTree` shows estimate vs spent vs remaining from §3.3.
+- **Readiness:** a task whose materials aren't all satisfied shows a small "materials pending" indicator; optionally a soft block (a task can't be marked *in progress* without a warning).
+
+### 5.4 Global "Shopping" page
+
+"I'm at Costco — what do I need from anywhere?" One page listing every `needed` line across all tasks and projects the user can access, grouped by store, then category. This is where grocery and project shopping meet: the Costco run picks up both milk and the tarp for the roof.
+
+### 5.5 Camera and photos
+
+Photos work on **every task**, not only shopping. "Fix the roof" gets before/after progress shots the same way an item gets a reference photo.
+
+- **Capture:** on mobile, `expo-image-picker` (camera or library). On the web, `<input type="file" accept="image/*" capture="environment">`, which opens the camera on phones, plus drag-and-drop and paste on desktop.
+- **"What we're getting":** a reference photo on an item shows as a thumbnail in shopping mode. Tap it and it fills the screen so you can hold it up next to the shelf. This is the killer use for projects: photograph the old flashing or the cracked fitting at home, match it in the store.
+- **"What we got":** when you check off an item, a quick **camera button** takes a `purchased` photo. Useful for the person at home ("is this the right one?") and as a record for project work.
+- **Receipt:** on "Finish trip" or on a project's shopping tab, snap the receipt and attach it to the trip / project.
+- **Gallery:** a task's photos appear in a strip on the task detail page, filterable by role. The project view shows all photos in the subtree (before/after of the whole roof).
+- **Shared lists:** "Alex added a photo to *Greek yogurt*" uses the existing notifications.
+
+### 5.6 Where it is in the store
+
+- When a store is selected (or detected, below), each item shows its remembered spot: **"Aisle 24 · Roofing · bay B4"** and, if there is one, a tap-to-see shelf photo.
+- Recording a spot is one tap during check-off: "Where was it?" → aisle / section / photo. Everything is optional and skippable; nobody wants a form in a store.
+- The list **sorts in walking order** for that store (learned from trips, or drag categories into order once).
+- **Which store am I in?** Opt-in: when shopping mode opens, the phone's location is compared **on the device** against saved stores' `geo` and the matching store is preselected. Position is not sent to the server or stored. "I'm here now" saves the current position on a store once.
+- Items with no remembered spot at this store float into a "Find" group at the end, so the walk stays clean.
+
+### 5.7 Camera + vision (on the local Ollama vision model)
+
+All of these produce a **staged proposal** you confirm. They never edit the list on their own, and they degrade gracefully if the vision model is off or wrong.
+
+- **Photo → items:** photograph a handwritten list, the fridge whiteboard, or a page of a roofing guide → proposed items with quantities.
+- **Receipt → prices:** match receipt lines to the trip's purchased items and fill `actualUnitPrice`. That feeds the project's estimate-vs-actual budget with no typing.
+- **Shelf tag → price and location:** a photo of a big-box shelf label often shows price and aisle/bay; propose both.
+- Reuses the request/parse/error pattern of `feedbackVisionService.ts`, and `llmMetrics` for cost/latency tracking.
+- Optional later: **barcode scan** (`expo-camera`) to recognise "the same thing as last time", remembered per user. No external product database by default.
+
+## 6. Agent / MCP
+
+Extend rather than invent:
+
+- `materialLineSchema` in `src/agent/tools.ts` gains `unit`, `category`, `store`, `status`, `note`.
+- New tools (also exposed through `src/mcp/toolGroups.ts`):
+  - `add_shopping_items({ taskId? , list?: 'groceries', items: string | Item[] })` — "add milk and eggs to groceries". With no `taskId`, resolves the user's **default shopping list** (most recently used open `kind: 'shopping'` task; user can pin one).
+  - `update_shopping_item({ taskId, lineId, status, actualUnitPrice? })`
+  - `get_shopping_list({ scope: 'task' | 'project' | 'all', id?, store?, status? })` — includes the remembered in-store location when `store` is given
+  - `where_is({ item, store? })` — "where are the roofing nails at Home Depot?"
+  - `attach_photo` is **not** an agent tool: photos come from the user's camera, and the agent sees them only through the vision proposals in §5.7.
+  - `plan_materials({ taskId })` — "what do I need to fix the roof?" → proposes a material list with rough quantities/estimates as a **staged proposal** (reuse `stagingService` / `stageCreateProposal`), never written without confirmation; estimates clearly labelled as estimates.
+- **Auto-categorisation:** deterministic keyword dictionary on the server first (cheap, works offline, works with small local models); agent can override.
+- Update `src/agent/context.md` / `context-mcp.md` so the model knows lists exist and prefers `add_shopping_items` over `update_task` with a full materials array (which would reintroduce §4's lost-update problem).
+
+## 7. Phased plan
+
+Each phase ships on its own and leaves the app consistent. **Phase 3 (photos) depends only on Phase 0's attachment plumbing being agreed, not on shopping**, so it can run in parallel with Phases 1–2. It also closes the PRD's "attachments" gap for every task.
+
+### Phase 0 — Model & API foundation
+- Extend `MaterialLine` (+ input types) in `src/types/task.ts`, Mongoose schema in `src/models/index.ts`, `shared/src/types.ts`, `client/src/types.ts`; `kind` on task.
+- `store` is a free-text name for now; Phase 4 adds `Store` records and matches them by name (no migration of lines needed).
+- Decimal quantity (editor `parseQuantity` → float; schema min 0 stays).
+- Whole-list saves keep each existing line's shopping fields when the input omits them (`null` clears), so today's web editor, the mobile app and the agent cannot wipe them.
+- Item-level REST endpoints (§4) — `POST /api/tasks/:id/materials`, `PATCH|DELETE /api/tasks/:id/materials/:lineId`, `?path=` for subtask lines — serialized by the existing per-task save lock, with role checks: **status changes need `executor`**, add/edit/delete need `editor` (matches `loadAccessibleTaskWithRole` usage in `taskService`).
+- Cost rollup split (§3.3) incl. `src/sync/derived.ts` field list.
+- Tests: rollup with mixed statuses, positional update on all three stores (memory/Mongo/KDB), subtask-line update with concurrent writer, backward compat of old docs.
+
+### Phase 1 — Basic shopping list (web)
+- "New shopping list" action; `kind: 'shopping'` progress = satisfied/total.
+- Quick-add parser: done in Phase 0 as `shared/src/shopping.ts` (`parseShoppingItem`, `parseShoppingList`, `shoppingTotals`).
+- Shopping mode component (`client/src/components/ShoppingMode.tsx`), "Shop" button on materials section, "Finish trip" + `shopping_trip` activity (including check-off order).
+- "Convert steps to shopping items".
+
+### Phase 2 — Mobile shopping mode
+- Shopping mode in `mobile/` (`TaskDetailScreen` entry + dedicated screen), quick add, swipe actions.
+- Persisted React Query mutation queue for offline check-offs, replayed against item-level endpoints.
+
+### Phase 3 — Photos for every task
+- `attachments` collection + data-layer support on all three stores; add to `src/sync/policy.ts`.
+- Upload route (multer, reuse `detectContentType`, size limit, EXIF stripping), authenticated download/thumbnail routes with project-role checks, cascade delete with task/subtask/line.
+- Web: photo strip on task detail, role filter, capture/drag/paste upload, full-screen viewer; thumbnails in shopping mode.
+- Mobile: add `expo-image-picker` + `expo-image-manipulator` (resize, HEIC→JPEG, thumbnail on device), upload outbox that survives no signal and app restarts.
+- In shopping mode: reference photo on items, camera button on check-off (`purchased`), receipt on "Finish trip".
+- Tests: role checks, EXIF really removed, cascade delete removes bytes in local/S3/KDB storage, outbox retry.
+
+### Phase 4 — Stores & in-store location
+- `Store` (full: address, geo, `categoryOrder`, notes) and `StoreLocation` collections, CRUD routes, store picker.
+- "Where was it?" one-tap capture on check-off; location + shelf photo shown per item for the selected store; "Find" group.
+- Walking-order learning from trip check-off order; manual drag ordering.
+- Opt-in on-device "which store am I in" matching (`expo-location`, foreground only).
+
+### Phase 5 — Project shopping
+- Aggregation service `GET /api/projects/:id/shopping` (subtree, merge, needed-by) and the project **Shopping** tab, with photos and store locations.
+- Estimate / spent / remaining in `ExpenseTree`; "materials pending" indicator on tasks; project photo gallery (before/after).
+- Global **Shopping** page `GET /api/shopping?store=…`, sorted by that store's walking order.
+
+### Phase 6 — Agent, MCP & vision
+- Schema extension + the tools in §6 (incl. `where_is`), default-list resolution, staged `plan_materials`, keyword categoriser, context docs, MCP tool group, agent tests (incl. small-model text tool-call parsing in `parseTextToolCall.ts`).
+- Vision proposals (§5.7): photo → items, receipt → actual prices, shelf tag → price + location; all staged; `llmMetrics` call types.
+
+### Phase 7 — Smarter groceries
+- **Staples**: per-list "usual items" one tap to re-add.
+- **Suggestions** from `shopping_trip` history ("you usually buy milk every ~7 days, last bought 9 days ago").
+- Remember last price / store / category per item description per user.
+- Notifications on shared lists ("Alex added 3 items", "Alex added a photo") via existing `notificationService`.
+- Optional barcode scan (`expo-camera`) to recognise repeat items.
+
+### Phase 8 — Offline concurrent shopping & photo sync
+- Element-level keyed-array merge in `src/sync/merge.ts` for `materials` (and `steps`), with tests in `tests/sync-*.test.ts` for two devices checking different and the same items over LAN/BLE.
+- Blob transfer between peers by `sha256` over the LAN transport (BLE: thumbnails only, it's too slow for full images).
+
+### Explicitly later / out of scope
+- Retailer integrations (live prices, stock, aisle data from store websites, online ordering/Instacart). **qtask never places orders or pays** — at most it hands off a list.
+- Background location / geofenced "you're near Home Depot" reminders (needs always-on location; revisit only if wanted).
+- External product/barcode databases; units conversion; pantry inventory tracking; video.
+
+## 8. Open questions
+
+1. **One grocery list per household or several** (per store)? Proposal: one list, filter by store; allow more lists if wanted.
+2. **Should a project task be blocked until its materials are satisfied**, or only warned? Proposal: warn only.
+3. **Warranty / insurance documents** (roof): are receipt photos (§5.5) enough, or do projects also need PDFs and other file types attached?
+4. **Currency**: today prices are unit-less numbers. Fine while single-user; a project-level currency setting is cheap to add in Phase 0 if wanted.
+5. **Executor vs editor for adding grocery items**: family members adding items need `editor` on the Household project under the proposed rule. Acceptable, or should `executor` also be allowed to *add* (not delete) items on `kind: 'shopping'` tasks?
+6. **Photo storage budget**: keep full-size photos forever, or keep thumbnails only for finished grocery trips after N months? Project photos (roof, warranty, insurance) should probably be kept.
+7. **Who sees store locations and walking order**: shared per project (household/crew learn together) as proposed, or private per user?
+8. **Location detection**: is on-device, opt-in, foreground-only store matching acceptable, or leave location out entirely?

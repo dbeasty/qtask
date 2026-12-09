@@ -22,19 +22,58 @@ export interface TaskStepInput {
   done?: boolean;
 }
 
-export interface MaterialLine {
+export type TaskKind = 'standard' | 'shopping';
+export const TASK_KINDS: readonly TaskKind[] = ['standard', 'shopping'];
+
+/** Shopping state of a material line. A line without one is `needed`. */
+export type ItemStatus = 'needed' | 'purchased' | 'on_hand' | 'skipped';
+export const ITEM_STATUSES: readonly ItemStatus[] = ['needed', 'purchased', 'on_hand', 'skipped'];
+
+/** Optional shopping fields shared by stored lines and inputs. */
+export interface MaterialLineShoppingFields {
+  unit?: string;
+  /** What it really cost per unit; `unitPrice` stays the estimate. */
+  actualUnitPrice?: number;
+  category?: string;
+  store?: string;
+  status?: ItemStatus;
+  purchasedAt?: Date;
+  purchasedBy?: string;
+  note?: string;
+  url?: string;
+}
+
+export interface MaterialLine extends MaterialLineShoppingFields {
   _id: string;
   description: string;
   quantity: number;
+  /** Estimated unit price. */
   unitPrice: number;
 }
 
+/**
+ * A line as clients send it. For a line whose `_id` already exists, an omitted optional
+ * field keeps its stored value (so an older client saving the whole list cannot wipe
+ * shopping state it does not know about); `null` clears it.
+ */
 export interface MaterialLineInput {
   _id?: string;
   description: string;
   quantity: number;
   unitPrice: number;
+  unit?: string | null;
+  actualUnitPrice?: number | null;
+  category?: string | null;
+  store?: string | null;
+  status?: ItemStatus | null;
+  purchasedAt?: Date | string | null;
+  purchasedBy?: string | null;
+  note?: string | null;
+  url?: string | null;
 }
+
+/** A partial change to one line, for the per-item endpoints. */
+export type MaterialLinePatch = Partial<Omit<MaterialLineInput, '_id' | 'purchasedBy'>>;
 
 export interface LaborLine {
   _id: string;
@@ -51,7 +90,12 @@ export interface LaborLineInput {
 export interface CostRollupTotals {
   hoursSpent: number;
   hoursRemaining: number;
+  /** materialsSpent + materialsRemaining. */
   materialsTotal: number;
+  /** Purchased lines, at actual price where known, else the estimate. */
+  materialsSpent: number;
+  /** Lines still needed, at the estimate. */
+  materialsRemaining: number;
   laborCost: number;
   totalCost: number;
 }
@@ -96,6 +140,8 @@ export interface Task {
   projectIds: string[];
   title: string;
   description?: string;
+  /** 'shopping' opens in shopping mode and takes progress from its items. Missing = 'standard'. */
+  kind?: TaskKind;
   steps: TaskStep[];
   status: TaskStatus;
   priority: TaskPriority;
@@ -126,6 +172,7 @@ export interface Task {
 export interface CreateTaskInput {
   title: string;
   description?: string;
+  kind?: TaskKind;
   steps?: TaskStepInput[];
   status?: TaskStatus;
   priority?: TaskPriority;
@@ -168,6 +215,7 @@ export interface CreateSubtaskInput {
 export interface UpdateTaskInput {
   title?: string;
   description?: string;
+  kind?: TaskKind;
   steps?: TaskStepInput[];
   status?: TaskStatus;
   priority?: TaskPriority;

@@ -92,6 +92,17 @@ const materialLineSchema = new Schema(
     description: { type: String, required: true, trim: true },
     quantity: { type: Number, required: true, min: 0, default: 0 },
     unitPrice: { type: Number, required: true, min: 0, default: 0 },
+    // Shopping fields (docs/Shopping_Plan.md §3.1). All optional: a line without
+    // a status is still needed.
+    unit: { type: String, trim: true },
+    actualUnitPrice: { type: Number, min: 0 },
+    category: { type: String, trim: true },
+    store: { type: String, trim: true },
+    status: { type: String, enum: ['needed', 'purchased', 'on_hand', 'skipped'] },
+    purchasedAt: { type: Date },
+    purchasedBy: { type: String },
+    note: { type: String, trim: true },
+    url: { type: String, trim: true },
   },
   { _id: true }
 );
@@ -109,6 +120,8 @@ const trackingRollupSchema = new Schema(
     hoursSpent: { type: Number, default: 0, min: 0 },
     hoursRemaining: { type: Number, default: 0, min: 0 },
     materialsTotal: { type: Number, default: 0, min: 0 },
+    materialsSpent: { type: Number, min: 0 },
+    materialsRemaining: { type: Number, min: 0 },
     laborCost: { type: Number, default: 0, min: 0 },
     trainingCost: { type: Number, default: 0, min: 0 },
     totalCost: { type: Number, default: 0, min: 0 },
@@ -169,6 +182,8 @@ const taskSchema = new Schema(
     projectIds: { type: [String], default: [], index: true },
     title: { type: String, required: true, trim: true },
     description: { type: String, trim: true },
+    // 'shopping' = a shopping list: opens in shopping mode, progress from its items.
+    kind: { type: String, enum: ['standard', 'shopping'] },
     steps: { type: [taskStepSchema], default: [] },
     status: {
       type: String,

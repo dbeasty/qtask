@@ -1,5 +1,6 @@
-import type { CreateSubtaskInput, LaborLineInput, MaterialLineInput, TaskStepInput } from '../types/task.js';
+import type { CreateSubtaskInput, LaborLineInput, TaskStepInput } from '../types/task.js';
 import { Types } from 'mongoose';
+import { normalizeMaterialsInput, serializeMaterialLine } from './materialLine.js';
 
 export function normalizeStepsInput(steps: TaskStepInput[] | undefined): Array<{ _id?: Types.ObjectId; text: string; done: boolean }> {
   if (!steps) return [];
@@ -18,25 +19,7 @@ export function normalizeStepsInput(steps: TaskStepInput[] | undefined): Array<{
     .filter((step) => step.text.length > 0);
 }
 
-export function normalizeMaterialsInput(
-  materials: MaterialLineInput[] | undefined
-): Array<{ _id?: Types.ObjectId; description: string; quantity: number; unitPrice: number }> {
-  if (!materials) return [];
-  return materials
-    .map((line) => {
-      let id: Types.ObjectId | undefined;
-      if (line._id && Types.ObjectId.isValid(line._id)) {
-        id = new Types.ObjectId(line._id);
-      }
-      return {
-        _id: id,
-        description: line.description.trim(),
-        quantity: Math.max(0, Number(line.quantity) || 0),
-        unitPrice: Math.max(0, Number(line.unitPrice) || 0),
-      };
-    })
-    .filter((line) => line.description.length > 0);
-}
+export { normalizeMaterialsInput } from './materialLine.js';
 
 export function sumLaborHours(laborLines: Array<{ hours: number }>): number {
   return laborLines.reduce((sum, line) => sum + Math.max(0, Number(line.hours) || 0), 0);
@@ -121,12 +104,7 @@ function serializeSteps(steps: Record<string, unknown>[] | undefined): Record<st
 function serializeMaterials(
   materials: Record<string, unknown>[] | undefined
 ): Record<string, unknown>[] {
-  return (materials ?? []).map((line) => ({
-    _id: String(line._id),
-    description: String(line.description ?? ''),
-    quantity: Number(line.quantity ?? 0),
-    unitPrice: Number(line.unitPrice ?? 0),
-  }));
+  return (materials ?? []).map(serializeMaterialLine);
 }
 
 function serializeLaborLines(

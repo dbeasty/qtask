@@ -1,4 +1,5 @@
 import type { Subtask, TaskStatus } from '../types/task.js';
+import { shoppingPercent } from './materialLine.js';
 
 export type ProgressField = 'percent' | 'hoursSpent' | 'hoursRemaining';
 
@@ -10,6 +11,9 @@ export interface PercentCompleteNode {
   hoursSpent?: number | null;
   hoursRemaining?: number | null;
   lastProgressField?: ProgressField | null;
+  /** Only a task (not a subtask) has a kind; 'shopping' takes progress from its items. */
+  kind?: string | null;
+  materials?: ReadonlyArray<{ status?: unknown }>;
   subtasks?: PercentCompleteNode[];
 }
 
@@ -29,6 +33,11 @@ export function effectiveLeafPercent(node: PercentCompleteNode): number {
   const children = node.subtasks ?? [];
   if (children.length > 0) {
     return clampPercent(node.percentComplete);
+  }
+
+  if (node.kind === 'shopping') {
+    const fromItems = shoppingPercent(node.materials);
+    if (fromItems !== null) return fromItems;
   }
 
   const lastField = node.lastProgressField ?? 'percent';

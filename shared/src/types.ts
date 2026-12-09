@@ -16,19 +16,62 @@ export interface TaskStepInput {
   done?: boolean;
 }
 
+export type TaskKind = 'standard' | 'shopping';
+
+/** Shopping state of a material line. A line without one is `needed`. */
+export type ItemStatus = 'needed' | 'purchased' | 'on_hand' | 'skipped';
+
 export interface MaterialLine {
   _id?: string;
   clientKey?: string;
   description: string;
   quantity: number;
+  /** Estimated unit price. */
   unitPrice: number;
+  unit?: string;
+  /** What it really cost per unit, once bought. */
+  actualUnitPrice?: number;
+  category?: string;
+  store?: string;
+  status?: ItemStatus;
+  purchasedAt?: string;
+  purchasedBy?: string;
+  note?: string;
+  url?: string;
 }
 
+/**
+ * For a line whose `_id` already exists, an omitted optional field keeps its stored value;
+ * `null` clears it.
+ */
 export interface MaterialLineInput {
   _id?: string;
   description: string;
   quantity: number;
   unitPrice: number;
+  unit?: string | null;
+  actualUnitPrice?: number | null;
+  category?: string | null;
+  store?: string | null;
+  status?: ItemStatus | null;
+  purchasedAt?: string | null;
+  note?: string | null;
+  url?: string | null;
+}
+
+/** Body of POST /api/tasks/:id/materials. */
+export type MaterialLineCreate = Omit<MaterialLineInput, '_id' | 'quantity' | 'unitPrice'> & {
+  quantity?: number;
+  unitPrice?: number;
+};
+
+/** Body of PATCH /api/tasks/:id/materials/:lineId. */
+export type MaterialLinePatch = Partial<Omit<MaterialLineInput, '_id'>>;
+
+/** Response of the per-item material endpoints. */
+export interface MaterialChangeResult {
+  task: Task;
+  lineId: string;
 }
 
 export interface LaborLine {
@@ -48,6 +91,10 @@ export interface CostRollupTotals {
   hoursSpent: number;
   hoursRemaining: number;
   materialsTotal: number;
+  /** Purchased lines at actual price (estimate if none). Missing on data from older servers. */
+  materialsSpent?: number;
+  /** Lines still needed, at the estimate. */
+  materialsRemaining?: number;
   laborCost: number;
   totalCost: number;
 }
@@ -65,6 +112,8 @@ export interface Task {
   projectIds: string[];
   title: string;
   description?: string;
+  /** 'shopping' = a shopping list. Missing = 'standard'. */
+  kind?: TaskKind;
   steps?: TaskStep[];
   status: TaskStatus;
   priority: TaskPriority;
@@ -138,6 +187,8 @@ export interface ProjectTrackingRollup {
   hoursSpent: number;
   hoursRemaining: number;
   materialsTotal: number;
+  materialsSpent?: number;
+  materialsRemaining?: number;
   laborCost: number;
   totalCost: number;
   updatedAt: string;
@@ -307,6 +358,8 @@ export interface UiMessage {
 export interface CreateTaskInput {
   title: string;
   description?: string;
+  kind?: TaskKind;
+  materials?: MaterialLineInput[];
   steps?: TaskStepInput[];
   status?: TaskStatus;
   priority?: TaskPriority;
@@ -325,6 +378,7 @@ export interface CreateSubtaskInput {
 
 export interface UpdateTaskInput {
   title?: string;
+  kind?: TaskKind;
   description?: string;
   steps?: TaskStepInput[];
   status?: TaskStatus;
