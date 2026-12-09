@@ -26,11 +26,41 @@ const taskStepInputSchema = z.object({
   done: z.boolean().optional(),
 });
 
+const itemStatusSchema = z.enum(['needed', 'purchased', 'on_hand', 'skipped']);
+const taskKindSchema = z.enum(['standard', 'shopping']);
+
+/** Optional shopping fields of a material line; null clears one. */
+const materialShoppingFields = {
+  unit: z.string().max(32).nullable().optional(),
+  actualUnitPrice: z.number().min(0).nullable().optional(),
+  category: z.string().max(64).nullable().optional(),
+  store: z.string().max(120).nullable().optional(),
+  status: itemStatusSchema.nullable().optional(),
+  purchasedAt: z.string().nullable().optional(),
+  note: z.string().max(1000).nullable().optional(),
+  url: z.string().max(2048).nullable().optional(),
+};
+
 const materialLineInputSchema = z.object({
   _id: z.string().optional(),
   description: z.string(),
   quantity: z.number(),
   unitPrice: z.number(),
+  ...materialShoppingFields,
+});
+
+const createMaterialSchema = z.object({
+  description: z.string().trim().min(1, 'description is required').max(500),
+  quantity: z.number().min(0).optional(),
+  unitPrice: z.number().min(0).optional(),
+  ...materialShoppingFields,
+});
+
+const updateMaterialSchema = z.object({
+  description: z.string().trim().min(1).max(500).optional(),
+  quantity: z.number().min(0).optional(),
+  unitPrice: z.number().min(0).optional(),
+  ...materialShoppingFields,
 });
 
 const laborLineInputSchema = z.object({
@@ -94,6 +124,7 @@ const createSubtaskSchema: z.ZodType<CreateSubtaskBody> = z.lazy(() =>
 const createTaskSchema = z.object({
   title: z.string().trim().min(1, 'title is required'),
   description: z.string().optional(),
+  kind: taskKindSchema.optional(),
   steps: z.array(taskStepInputSchema).optional(),
   status: taskStatusSchema.optional(),
   priority: taskPrioritySchema.optional(),
@@ -116,6 +147,7 @@ const createTaskSchema = z.object({
 const updateTaskSchema = z.object({
   title: z.string().trim().min(1, 'title cannot be empty').optional(),
   description: z.string().optional(),
+  kind: taskKindSchema.optional(),
   steps: z.array(taskStepInputSchema).optional(),
   status: taskStatusSchema.optional(),
   priority: taskPrioritySchema.optional(),
@@ -537,6 +569,69 @@ tasksRouter.delete('/:id/subtasks', async (req, res, next) => {
       return;
     }
     res.status(204).send();
+  } catch (error) {
+    next(error);
+  }
+});
+
+/** `?path=a,b` addresses a subtask's lines; no path = the task's own lines. */
+function materialPath(query: unknown): string[] {
+  const raw = (query as { path?: unknown }).path;
+  return typeof raw === 'string' ? raw.split(',').filter(Boolean) : [];
+}
+
+tasksRouter.post('/:id/materials', validateBody(createMaterialSchema), async (req, res, next) => {
+  try {
+    const userId = getUserId(req);
+    const result = await taskService.addMaterial(userId, String(req.params.id), materialPath(req.query), {
+      quantity: 0,
+      unitPrice: 0,
+      ...req.body,
+    });
+    if (!result) {
+      res.status(404).json({ error: 'Task not found' });
+      return;
+    }
+    res.status(201).json(result);
+  } catch (error) {
+    next(error);
+  }
+});
+
+tasksRouter.patch('/:id/materials/:lineId', validateBody(updateMaterialSchema), async (req, res, next) => {
+  try {
+    const userId = getUserId(req);
+    const result = await taskService.updateMaterial(
+      userId,
+      String(req.params.id),
+      materialPath(req.query),
+      String(req.params.lineId),
+      req.body
+    );
+    if (!result) {
+      res.status(404).json({ error: 'Task not found' });
+      return;
+    }
+    res.json(result);
+  } catch (error) {
+    next(error);
+  }
+});
+
+tasksRouter.delete('/:id/materials/:lineId', async (req, res, next) => {
+  try {
+    const userId = getUserId(req);
+    const result = await taskService.deleteMaterial(
+      userId,
+      String(req.params.id),
+      materialPath(req.query),
+      String(req.params.lineId)
+    );
+    if (!result) {
+      res.status(404).json({ error: 'Task not found' });
+      return;
+    }
+    res.json(result);
   } catch (error) {
     next(error);
   }

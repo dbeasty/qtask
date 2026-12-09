@@ -74,6 +74,8 @@ export interface ProjectTrackingRollup {
   hoursSpent: number;
   hoursRemaining: number;
   materialsTotal: number;
+  materialsSpent?: number;
+  materialsRemaining?: number;
   laborCost: number;
   totalCost: number;
   updatedAt: string;

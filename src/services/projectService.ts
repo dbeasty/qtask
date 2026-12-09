@@ -116,6 +116,8 @@ type LeanProject = {
     hoursSpent?: number;
     hoursRemaining?: number;
     materialsTotal?: number;
+    materialsSpent?: number;
+    materialsRemaining?: number;
     laborCost?: number;
     totalCost?: number;
     updatedAt?: Date;
@@ -195,6 +197,8 @@ function buildSerializedProject(
           hoursSpent: project.trackingRollup.hoursSpent ?? 0,
           hoursRemaining: project.trackingRollup.hoursRemaining ?? 0,
           materialsTotal: project.trackingRollup.materialsTotal ?? 0,
+          materialsSpent: project.trackingRollup.materialsSpent,
+          materialsRemaining: project.trackingRollup.materialsRemaining,
           laborCost: project.trackingRollup.laborCost ?? 0,
           totalCost: project.trackingRollup.totalCost ?? 0,
           updatedAt: project.trackingRollup.updatedAt
@@ -974,6 +978,8 @@ export class ProjectService {
                 hoursSpent: child.trackingRollup.hoursSpent ?? 0,
                 hoursRemaining: child.trackingRollup.hoursRemaining ?? 0,
                 materialsTotal: child.trackingRollup.materialsTotal ?? 0,
+                materialsSpent: child.trackingRollup.materialsSpent,
+                materialsRemaining: child.trackingRollup.materialsRemaining,
                 laborCost: child.trackingRollup.laborCost ?? 0,
                 totalCost: child.trackingRollup.totalCost ?? 0,
                 updatedAt: child.trackingRollup.updatedAt
@@ -1044,6 +1050,8 @@ export class ProjectService {
                 hoursSpent: child.trackingRollup.hoursSpent ?? 0,
                 hoursRemaining: child.trackingRollup.hoursRemaining ?? 0,
                 materialsTotal: child.trackingRollup.materialsTotal ?? 0,
+                materialsSpent: child.trackingRollup.materialsSpent,
+                materialsRemaining: child.trackingRollup.materialsRemaining,
                 laborCost: child.trackingRollup.laborCost ?? 0,
                 totalCost: child.trackingRollup.totalCost ?? 0,
                 updatedAt: child.trackingRollup.updatedAt
@@ -1073,6 +1081,8 @@ export class ProjectService {
             hoursSpent: project.trackingRollup.hoursSpent ?? 0,
             hoursRemaining: project.trackingRollup.hoursRemaining ?? 0,
             materialsTotal: project.trackingRollup.materialsTotal ?? 0,
+            materialsSpent: project.trackingRollup.materialsSpent,
+            materialsRemaining: project.trackingRollup.materialsRemaining,
             laborCost: project.trackingRollup.laborCost ?? 0,
             totalCost: project.trackingRollup.totalCost ?? 0,
             updatedAt: project.trackingRollup.updatedAt

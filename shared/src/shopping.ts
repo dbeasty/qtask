@@ -1,0 +1,141 @@
+/**
+ * Client-side shopping helpers shared by web, mobile and (via its own copy of the rules) the
+ * agent: the forgiving quick-add parser and small list arithmetic. See docs/Shopping_Plan.md.
+ */
+
+import type { ItemStatus, MaterialLine } from './types';
+
+export interface ParsedShoppingItem {
+  description: string;
+  quantity: number;
+  unit?: string;
+}
+
+/** Units the parser recognises, mapped to the spelling we store. */
+const UNIT_ALIASES: Record<string, string> = {
+  pc: 'pcs', pcs: 'pcs', piece: 'pcs', pieces: 'pcs', ea: 'pcs', each: 'pcs',
+  g: 'g', gram: 'g', grams: 'g',
+  kg: 'kg', kgs: 'kg', kilo: 'kg', kilos: 'kg',
+  lb: 'lb', lbs: 'lb', pound: 'lb', pounds: 'lb',
+  oz: 'oz', ounce: 'oz', ounces: 'oz',
+  ml: 'ml', l: 'l', liter: 'l', liters: 'l', litre: 'l', litres: 'l',
+  gal: 'gal', gallon: 'gal', gallons: 'gal',
+  pack: 'pack', packs: 'pack', pk: 'pack',
+  box: 'box', boxes: 'box',
+  bag: 'bag', bags: 'bag',
+  bottle: 'bottle', bottles: 'bottle',
+  can: 'can', cans: 'can',
+  jar: 'jar', jars: 'jar',
+  dozen: 'dozen', doz: 'dozen',
+  bundle: 'bundle', bundles: 'bundle',
+  roll: 'roll', rolls: 'roll',
+  sheet: 'sheet', sheets: 'sheet',
+  ft: 'ft', feet: 'ft', foot: 'ft',
+  m: 'm', meter: 'm', meters: 'm', metre: 'm', metres: 'm',
+  sqft: 'sq ft', 'sq ft': 'sq ft',
+};
+
+function normalizeUnit(raw: string): string | undefined {
+  return UNIT_ALIASES[raw.toLowerCase().replace(/\.$/, '')];
+}
+
+function parseNumber(raw: string): number | undefined {
+  const fraction = /^(\d+)\/(\d+)$/.exec(raw);
+  if (fraction) {
+    const denominator = Number(fraction[2]);
+    return denominator > 0 ? Number(fraction[1]) / denominator : undefined;
+  }
+  const n = Number(raw.replace(',', '.'));
+  return Number.isFinite(n) && n > 0 ? n : undefined;
+}
+
+const NUMBER = String.raw`(\d+\/\d+|\d+(?:[.,]\d+)?)`;
+
+/**
+ * Parses one quick-add entry. Understands a leading amount with an optional unit
+ * ("2 kg apples", "2kg apples", "3 x eggs", "1/2 lb ham"), a trailing multiplier
+ * ("milk x2", "milk ×2", "milk *2") and plain text ("eggs" = 1). Returns null for blank input.
+ */
+export function parseShoppingItem(input: string): ParsedShoppingItem | null {
+  const text = input.trim().replace(/^[-*•]\s+/, '').replace(/\s+/g, ' ');
+  if (!text) return null;
+
+  const trailing = new RegExp(String.raw`^(.*?)\s*[x×*]\s*${NUMBER}$`, 'i').exec(text);
+  if (trailing && trailing[1]) {
+    const quantity = parseNumber(trailing[2]!);
+    if (quantity !== undefined) return { description: trailing[1].trim(), quantity };
+  }
+
+  const leading = new RegExp(String.raw`^${NUMBER}\s*([a-z]+\.?(?: ft)?)?\s*(?:x\s+|of\s+)?(.*)$`, 'i').exec(text);
+  if (leading) {
+    const quantity = parseNumber(leading[1]!);
+    const unitWord = leading[2];
+    let rest = (leading[3] ?? '').trim();
+    let unit: string | undefined;
+    if (unitWord) {
+      unit = normalizeUnit(unitWord);
+      if (!unit && unitWord.toLowerCase() !== 'x') rest = `${unitWord} ${rest}`.trim();
+    }
+    if (quantity !== undefined && rest) {
+      return unit ? { description: rest, quantity, unit } : { description: rest, quantity };
+    }
+  }
+
+  return { description: text, quantity: 1 };
+}
+
+/**
+ * Splits pasted or typed text into entries: one per line, and within a line on commas or
+ * semicolons. Decimal commas inside a number ("1,5 kg") are kept.
+ */
+export function parseShoppingList(input: string): ParsedShoppingItem[] {
+  return input
+    .split(/\r?\n/)
+    .flatMap((line) => line.split(/;|,(?!\d)/))
+    .map(parseShoppingItem)
+    .filter((item): item is ParsedShoppingItem => item !== null);
+}
+
+export function itemStatus(line: Pick<MaterialLine, 'status'>): ItemStatus {
+  return line.status ?? 'needed';
+}
+
+/** Bought, already on hand, or skipped: nothing left to buy. */
+export function isItemSatisfied(line: Pick<MaterialLine, 'status'>): boolean {
+  return itemStatus(line) !== 'needed';
+}
+
+/** Lower-cased, single-spaced, for matching the same item across tasks and trips. */
+export function normalizeItemKey(description: string, unit?: string): string {
+  const base = description.trim().toLowerCase().replace(/\s+/g, ' ');
+  return unit ? `${base}|${unit.trim().toLowerCase()}` : base;
+}
+
+export interface ShoppingTotals {
+  /** Lines bought, at actual price where known. */
+  spent: number;
+  /** Lines still needed, at the estimate. */
+  remaining: number;
+  /** Lines bought, at the estimate (to compare against `spent`). */
+  spentEstimate: number;
+  satisfied: number;
+  total: number;
+}
+
+export function shoppingTotals(lines: ReadonlyArray<MaterialLine>): ShoppingTotals {
+  const totals: ShoppingTotals = { spent: 0, remaining: 0, spentEstimate: 0, satisfied: 0, total: lines.length };
+  for (const line of lines) {
+    const quantity = Math.max(0, Number(line.quantity) || 0);
+    const estimate = Math.max(0, Number(line.unitPrice) || 0);
+    const status = itemStatus(line);
+    if (status !== 'needed') totals.satisfied += 1;
+    if (status === 'purchased') {
+      const actual = line.actualUnitPrice ?? estimate;
+      totals.spent += quantity * actual;
+      totals.spentEstimate += quantity * estimate;
+    } else if (status === 'needed') {
+      totals.remaining += quantity * estimate;
+    }
+  }
+  return totals;
+}

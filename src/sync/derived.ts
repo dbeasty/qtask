@@ -165,7 +165,7 @@ async function recomputeProject(store: SyncDataStore, projectId: string): Promis
 
   const rollup = toStoredTrackingRollup(totals);
   const previous = (project.trackingRollup ?? {}) as Doc;
-  const sameTotals = (['hoursSpent', 'hoursRemaining', 'materialsTotal', 'laborCost', 'totalCost'] as const).every(
+  const sameTotals = (['hoursSpent', 'hoursRemaining', 'materialsTotal', 'materialsSpent', 'materialsRemaining', 'laborCost', 'totalCost'] as const).every(
     (key) => (previous[key] ?? 0) === (rollup[key] ?? 0)
   );
   const set: Doc = {};

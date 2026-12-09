@@ -54,7 +54,8 @@ function displayNumericValue(
 }
 
 function parseQuantity(raw: string): number {
-  const parsed = parseInt(raw, 10);
+  // Decimal: groceries come in 1.5 kg as often as in whole units.
+  const parsed = parseFloat(raw.replace(',', '.'));
   if (Number.isNaN(parsed) || parsed < 0) return 0;
   return parsed;
 }
@@ -103,7 +104,16 @@ export function mergeLocalMaterials(saved: MaterialLine[], local: MaterialLine[]
     const key = line.clientKey ?? line._id ?? '';
     const localLine = localByKey.get(key);
     if (!localLine) return ensureClientKey(line);
-    return ensureClientKey({ ...line, ...localLine, _id: line._id ?? localLine._id });
+    // Only the fields this editor edits come from the local copy; shopping state (status,
+    // actual price, store...) is changed elsewhere, so the saved line is the truth for it.
+    return ensureClientKey({
+      ...line,
+      clientKey: localLine.clientKey ?? line.clientKey,
+      description: localLine.description,
+      quantity: localLine.quantity,
+      unitPrice: localLine.unitPrice,
+      _id: line._id ?? localLine._id,
+    });
   });
 }
 
@@ -217,7 +227,7 @@ export function TaskMaterialsEditor({
                 />
                 <input
                   type="text"
-                  inputMode="numeric"
+                  inputMode="decimal"
                   className="task-materials-qty"
                   value={displayNumericValue(line, 'quantity', key, drafts)}
                   placeholder="Qty"
