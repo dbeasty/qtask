@@ -3,6 +3,7 @@ import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { deleteTask, getTask, updateTask } from '../api/client';
 import { taskHasMaterials } from '../shopping/shoppingView';
+import { PhotoStrip } from '../photos';
 
 const STATUSES = ['todo', 'in_progress', 'done', 'cancelled'] as const;
 const PRIORITIES = ['low', 'medium', 'high', 'urgent'] as const;
@@ -133,6 +134,8 @@ export function TaskDetailScreen({ route, navigation }: any) {
           </TouchableOpacity>
         ))}
       </View>
+
+      <PhotoStrip task={task} />
 
       <TouchableOpacity
         style={styles.deleteButton}
