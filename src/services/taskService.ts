@@ -1070,6 +1070,34 @@ export class TaskService {
   }
 
   /**
+   * The user's default shopping list (docs/Shopping_Plan.md §6): their most recently updated
+   * open `kind: 'shopping'` task that they may add items to (editor or better). Null when
+   * there is none; the caller decides whether to create one.
+   */
+  async findDefaultShoppingList(userId: string): Promise<{ _id: string; title: string } | null> {
+    const accessQuery = await this.accessibleTaskQuery(userId);
+    const candidates = await taskDocs().find(
+      {
+        $and: [
+          accessQuery,
+          { kind: 'shopping', status: { $nin: ['done', 'cancelled'] }, staging: { $exists: false } },
+        ],
+      },
+      { sort: { updatedAt: -1, _id: -1 }, limit: 25, select: '_id title' }
+    );
+    for (const candidate of candidates) {
+      try {
+        const loaded = await this.loadAccessibleTaskWithRole(userId, String(candidate._id), 'editor');
+        if (loaded) return { _id: String(candidate._id), title: String(candidate.title) };
+      } catch (err) {
+        if (err instanceof HttpError && err.statusCode === 403) continue;
+        throw err;
+      }
+    }
+    return null;
+  }
+
+  /**
    * "Finish trip" (docs/Shopping_Plan.md §3.4): records the bought and skipped lines in a
    * `shopping_trip` activity (with the order they were checked off, for walking-order learning
    * later) and removes them from the list; needed and on-hand lines stay for next time.
@@ -1220,6 +1248,9 @@ export class TaskService {
           : [];
         outcome = mutate(lines);
         owner.materials = lines;
+        // replaceOne does not stamp updatedAt; the default shopping list is "the list used last"
+        // (findDefaultShoppingList), so an item change has to count as a use.
+        (task as { updatedAt?: Date }).updatedAt = new Date();
         finalizeTaskProgress(task);
         return outcome.details;
       };

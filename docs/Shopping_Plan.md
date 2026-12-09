@@ -1,6 +1,6 @@
 # QTask Shopping — Design & Implementation Plan
 
-Status: **Phases 0, 1 and 5 implemented** (see §7); the rest is in progress. Written 2026-12-09 against `feat/kdb-0.9.9` (after v0.1.62). Nothing here is implemented yet.
+Status: **Phases 0, 1, 2, 5 and 6a (agent & MCP tools, non-vision) implemented** (see §7); the rest is in progress. Written 2026-12-09 against `feat/kdb-0.9.9` (after v0.1.62).
 
 Rev 2 (same day): added **photos / camera** for all tasks (§3.5, §5.5, §5.7) and **stores & in-store location** (§3.6, §5.6); phases renumbered.
 
@@ -299,6 +299,17 @@ Status: **implemented, except photos and store locations / walking order** (thos
 ### Phase 6 — Agent, MCP & vision
 - Schema extension + the tools in §6 (incl. `where_is`), default-list resolution, staged `plan_materials`, keyword categoriser, context docs, MCP tool group, agent tests (incl. small-model text tool-call parsing in `parseTextToolCall.ts`).
 - Vision proposals (§5.7): photo → items, receipt → actual prices, shelf tag → price + location; all staged; `llmMetrics` call types.
+
+**Status — 6a done (non-vision):**
+- `materialLineSchema` (and the advertised JSON schemas of `create_task` / `update_task`) carry `unit`, `category`, `store`, `status`, `note`; `create_task` takes `kind`, and a new `kind: 'shopping'` task's lines are categorised.
+- Tools in `src/agent/shoppingTools.ts`, registered with the in-app agent and MCP: `add_shopping_items`, `update_shopping_item`, `plan_materials` (writes: approval proposals in the agent, `MCP_WRITE_TOOLS` staged proposals over MCP) and `get_shopping_list` (`MCP_READ_TOOLS`). All writes go through `taskService.addMaterial` / `updateMaterial`, so role rules (executor may only check off and price) apply unchanged.
+- Default list: `taskService.findDefaultShoppingList` = most recently updated open `kind: 'shopping'` task the user can edit (per-item changes now stamp `updatedAt`, which `replaceOne` saves otherwise leave alone). None → "Groceries" is created in the conversation's / MCP session's active project (pinned on the proposal for MCP), else the user's default project. Pinning a list is not built yet.
+- `plan_materials({ taskId, subtaskPath?, items })`: the calling model supplies the items; the server never calls an LLM itself. Each line's note starts "AI estimate — check quantity and price" and the result reports `estimateTotal`.
+- Keyword categoriser `src/utils/shoppingCategory.ts` (longest keyword wins, explicit category overrides); server port of the quick-add parser `src/utils/shoppingParse.ts` (plus "milk and eggs" splitting for model text). The categoriser is applied by the agent tools only, not yet by the REST `POST /materials` route.
+- Argument repair for small models (aliases such as `id`/`itemId` → `lineId`, `"bought"` → `purchased`, numbers as strings, items as a JSON string) in `normalizeShoppingToolArgs`; text tool calls are picked up by `parseTextToolCall.ts` through the derived tool-name list.
+- Tests: `tests/shopping-agent-utils.test.ts`, `tests/shopping-agent-tools.test.ts`, `tests/mcp-shopping.test.ts` (Mongo and KDB).
+
+**Still to come in Phase 6:** `where_is` (needs Phase 4 store locations), store-location output in `get_shopping_list`, and all the vision proposals (§5.7).
 
 ### Phase 7 — Smarter groceries
 - **Staples**: per-list "usual items" one tap to re-add.

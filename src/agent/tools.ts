@@ -7,6 +7,9 @@ import { taskService } from '../services/taskService.js';
 import { slimProjectForTool, slimTaskForTool } from '../utils/serialization.js';
 import { createLogger } from '../utils/logger.js';
 import type { StagingContext } from '../types/staging.js';
+import { ITEM_STATUSES, TASK_KINDS, type ItemStatus, type TaskKind } from '../types/task.js';
+import { categoryFor } from '../utils/shoppingCategory.js';
+import { normalizeShoppingToolArgs, shoppingToolDefinitions } from './shoppingTools.js';
 
 const log = createLogger('tools');
 
@@ -21,12 +24,41 @@ const objectIdMessage =
   'must be a real 24-character hex id copied from a previous tool result. Do not invent ids — use find_tasks, get_task, get_workload, or list_projects to look up the real id first';
 const objectIdSchema = z.string().regex(OBJECT_ID_PATTERN, objectIdMessage);
 
+const itemStatusSchema = z.enum(ITEM_STATUSES as unknown as [ItemStatus, ...ItemStatus[]]);
+const taskKindSchema = z.enum(TASK_KINDS as unknown as [TaskKind, ...TaskKind[]]);
+
+// Shopping fields (docs/Shopping_Plan.md §3.1) are optional. On update_task an omitted field
+// keeps the stored value and null clears it — but prefer the per-item shopping tools.
 const materialLineSchema = z.object({
   _id: z.string().optional(),
   description: z.string().min(1),
   quantity: z.number().min(0),
   unitPrice: z.number().min(0),
+  unit: z.string().nullable().optional(),
+  category: z.string().nullable().optional(),
+  store: z.string().nullable().optional(),
+  status: itemStatusSchema.nullable().optional(),
+  note: z.string().nullable().optional(),
 });
+
+/** JSON-schema twin of materialLineSchema, for the tools' advertised parameters. */
+function materialLineJsonSchema(withId: boolean) {
+  return {
+    type: 'object',
+    properties: {
+      ...(withId ? { _id: { type: 'string' } } : {}),
+      description: { type: 'string' },
+      quantity: { type: 'number', minimum: 0 },
+      unitPrice: { type: 'number', minimum: 0, description: 'Estimated price per unit' },
+      unit: { type: 'string', description: 'pcs, kg, l, pack, box, bundle, sq ft, ...' },
+      category: { type: 'string', description: 'Aisle or trade grouping (Produce, Dairy, Roofing, ...)' },
+      store: { type: 'string' },
+      status: { type: 'string', enum: [...ITEM_STATUSES] },
+      note: { type: 'string' },
+    },
+    required: ['description', 'quantity', 'unitPrice'],
+  };
+}
 
 const taskStepInputSchema = z.object({
   text: z.string().min(1),
@@ -115,18 +147,12 @@ export const toolDefinitions: ToolDefinition[] = [
         tags: { type: 'array', items: { type: 'string' } },
         hoursSpent: { type: 'number', minimum: 0 },
         hoursRemaining: { type: 'number', minimum: 0 },
-        materials: {
-          type: 'array',
-          items: {
-            type: 'object',
-            properties: {
-              description: { type: 'string' },
-              quantity: { type: 'number', minimum: 0 },
-              unitPrice: { type: 'number', minimum: 0 },
-            },
-            required: ['description', 'quantity', 'unitPrice'],
-          },
+        kind: {
+          type: 'string',
+          enum: [...TASK_KINDS],
+          description: '"shopping" for a shopping list (progress follows its items)',
         },
+        materials: { type: 'array', items: materialLineJsonSchema(false) },
         hourlyRate: { type: 'number', minimum: 0 },
         projectId: { type: 'string' },
         steps: {
@@ -169,6 +195,7 @@ export const toolDefinitions: ToolDefinition[] = [
       priority: taskPrioritySchema.optional(),
       dueDate: z.string().optional().describe('ISO 8601 due date'),
       tags: z.array(z.string()).optional(),
+      kind: taskKindSchema.optional().describe('"shopping" for a shopping list'),
       hoursSpent: z.number().min(0).optional(),
       hoursRemaining: z.number().min(0).optional(),
       materials: z.array(materialLineSchema).optional(),
@@ -178,9 +205,20 @@ export const toolDefinitions: ToolDefinition[] = [
       subtasks: z.array(subtaskInputSchema).optional().describe('Nested subtasks'),
     },
     async execute(userId, input, context) {
+      // A new shopping list gets the same keyword categories add_shopping_items gives.
+      const createInput =
+        input.kind === 'shopping' && Array.isArray(input.materials)
+          ? {
+              ...input,
+              materials: (input.materials as Array<Record<string, unknown>>).map((line) => {
+                const category = categoryFor(String(line.description ?? ''), line.category as string | null | undefined);
+                return category ? { ...line, category } : line;
+              }),
+            }
+          : input;
       const task = await taskService.createTask(
         userId,
-        input as unknown as Parameters<typeof taskService.createTask>[1],
+        createInput as unknown as Parameters<typeof taskService.createTask>[1],
         'ai',
         stagingContext(context)
       );
@@ -210,16 +248,9 @@ export const toolDefinitions: ToolDefinition[] = [
         hoursRemaining: { type: 'number', nullable: true, minimum: 0 },
         materials: {
           type: 'array',
-          items: {
-            type: 'object',
-            properties: {
-              _id: { type: 'string' },
-              description: { type: 'string' },
-              quantity: { type: 'number', minimum: 0 },
-              unitPrice: { type: 'number', minimum: 0 },
-            },
-            required: ['description', 'quantity', 'unitPrice'],
-          },
+          description:
+            'Replaces the whole materials list. To add, check off or change single shopping items use add_shopping_items / update_shopping_item instead.',
+          items: materialLineJsonSchema(true),
         },
         hourlyRate: { type: 'number', nullable: true, minimum: 0 },
         projectId: { type: 'string', nullable: true },
@@ -746,6 +777,7 @@ export const toolDefinitions: ToolDefinition[] = [
       return ok(JSON.stringify(tracking, null, 2));
     },
   },
+  ...shoppingToolDefinitions,
 ];
 
 const toolMap = new Map(toolDefinitions.map((t) => [t.name, t]));
@@ -808,11 +840,20 @@ export function normalizeToolArgs(
   name: string,
   args: Record<string, unknown>
 ): Record<string, unknown> {
-  const normalized = { ...args };
+  let normalized = { ...args };
 
   if ('parameters' in normalized && typeof normalized.parameters === 'object' && normalized.parameters) {
     Object.assign(normalized, normalized.parameters as Record<string, unknown>);
     delete normalized.parameters;
+  }
+
+  if (
+    name === 'add_shopping_items' ||
+    name === 'update_shopping_item' ||
+    name === 'get_shopping_list' ||
+    name === 'plan_materials'
+  ) {
+    normalized = normalizeShoppingToolArgs(name, normalized);
   }
 
   if (name === 'create_task' || name === 'update_task') {
