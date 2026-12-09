@@ -123,6 +123,21 @@ describe('shopping item endpoints', () => {
     expect(lastCall()[1].method).toBe('DELETE');
   });
 
+  it('times out a hung shopping request as a retryable (status 0) error', async () => {
+    jest.useFakeTimers();
+    (globalThis.fetch as jest.Mock).mockImplementationOnce(
+      (_url: string, init: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () => reject(new Error('Aborted')));
+        })
+    );
+    const pending = patchMaterial('t1', 'l1', { status: 'purchased' });
+    const assertion = expect(pending).rejects.toMatchObject({ status: 0, message: 'Request timed out' });
+    await jest.advanceTimersByTimeAsync(15_000);
+    await assertion;
+    jest.useRealTimers();
+  });
+
   it('surfaces the catch-all 404 of a server without finish-trip', async () => {
     mockFetchOnce(404, { error: 'Not found' });
     await expect(finishShoppingTrip('t1')).rejects.toMatchObject({ status: 404, message: 'Not found' });

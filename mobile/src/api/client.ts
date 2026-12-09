@@ -43,7 +43,7 @@ export async function resolveBaseUrl(): Promise<string> {
 
 async function request<T>(
   path: string,
-  options: { method?: string; body?: unknown; auth?: boolean } = {}
+  options: { method?: string; body?: unknown; auth?: boolean; timeoutMs?: number } = {}
 ): Promise<T> {
   const baseUrl = await resolveBaseUrl();
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -53,11 +53,23 @@ async function request<T>(
     if (token) headers.Authorization = `Bearer ${token}`;
   }
 
-  const response = await fetch(`${baseUrl}${path}`, {
-    method: options.method ?? 'GET',
-    headers,
-    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-  });
+  // A hung connection (one bar of signal in a store) must fail, not block forever.
+  const controller = options.timeoutMs ? new AbortController() : undefined;
+  const timer = controller ? setTimeout(() => controller.abort(), options.timeoutMs) : undefined;
+  let response: Response;
+  try {
+    response = await fetch(`${baseUrl}${path}`, {
+      method: options.method ?? 'GET',
+      headers,
+      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+  } catch (error) {
+    if (controller?.signal.aborted) throw new ApiError('Request timed out', 0);
+    throw error;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 
   const text = await response.text();
   const data = text ? JSON.parse(text) : undefined;
@@ -212,6 +224,9 @@ export async function markAllNotificationsRead(): Promise<void> {
 
 // ---- Shopping: per-item material endpoints (docs/Shopping_Plan.md §4) ----
 
+/** Shopping-mode writes go through a retrying outbox, so they give up early and try again. */
+const SHOPPING_TIMEOUT_MS = 15_000;
+
 function materialPathQuery(path?: readonly string[]): string {
   return path && path.length > 0 ? `?path=${path.map(encodeURIComponent).join(',')}` : '';
 }
@@ -221,7 +236,11 @@ export async function addMaterial(
   input: MaterialLineCreate,
   path?: readonly string[]
 ): Promise<MaterialChangeResult> {
-  return request(`/api/tasks/${taskId}/materials${materialPathQuery(path)}`, { method: 'POST', body: input });
+  return request(`/api/tasks/${taskId}/materials${materialPathQuery(path)}`, {
+    method: 'POST',
+    body: input,
+    timeoutMs: SHOPPING_TIMEOUT_MS,
+  });
 }
 
 export async function patchMaterial(
@@ -233,6 +252,7 @@ export async function patchMaterial(
   return request(`/api/tasks/${taskId}/materials/${lineId}${materialPathQuery(path)}`, {
     method: 'PATCH',
     body: patch,
+    timeoutMs: SHOPPING_TIMEOUT_MS,
   });
 }
 
@@ -241,7 +261,10 @@ export async function deleteMaterial(
   lineId: string,
   path?: readonly string[]
 ): Promise<MaterialChangeResult> {
-  return request(`/api/tasks/${taskId}/materials/${lineId}${materialPathQuery(path)}`, { method: 'DELETE' });
+  return request(`/api/tasks/${taskId}/materials/${lineId}${materialPathQuery(path)}`, {
+    method: 'DELETE',
+    timeoutMs: SHOPPING_TIMEOUT_MS,
+  });
 }
 
 /**
