@@ -37,6 +37,7 @@ export interface StoredMaterialLine {
   purchasedAt?: Date;
   purchasedBy?: string;
   addedBy?: string;
+  assigneeId?: string;
   note?: string;
   url?: string;
 }
@@ -50,6 +51,7 @@ const OPTIONAL_FIELDS = [
   'purchasedAt',
   'purchasedBy',
   'addedBy',
+  'assigneeId',
   'note',
   'url',
 ] as const;
@@ -111,6 +113,7 @@ function normalizeOptional(field: OptionalField, value: unknown): unknown {
       return toDate(value);
     case 'purchasedBy':
     case 'addedBy':
+    case 'assigneeId':
       return text(value, 64);
   }
 }
@@ -219,8 +222,35 @@ export function newMaterialLine(input: MaterialLineInput, userId: string, now: D
   return line;
 }
 
-/** Fields an executor (who may only work the list, not change it) is allowed to patch. */
-export const EXECUTOR_MATERIAL_FIELDS: ReadonlySet<string> = new Set(['status', 'actualUnitPrice', 'purchasedAt']);
+/**
+ * Fields an executor (who may only work the list, not change it) is allowed to patch.
+ * `assigneeId` is here only for claiming: see `assigneeChangeNeedsEditor`.
+ */
+export const EXECUTOR_MATERIAL_FIELDS: ReadonlySet<string> = new Set([
+  'status',
+  'actualUnitPrice',
+  'purchasedAt',
+  'assigneeId',
+]);
+
+/**
+ * Whether changing a line's assignee is an editor action. Claiming an unclaimed line for
+ * yourself ("I'll get it") and letting go of your own claim are working the list, like checking
+ * it off, so an executor may do them. Handing a line to someone else, or taking it from them,
+ * divides the work and is an editor's call.
+ */
+export function assigneeChangeNeedsEditor(
+  current: unknown,
+  next: string | null | undefined,
+  userId: string
+): boolean {
+  if (next === undefined) return false;
+  const holder = typeof current === 'string' && current ? current : undefined;
+  const target = typeof next === 'string' && next.trim() ? next.trim() : undefined;
+  if (target === holder) return false;
+  if (holder !== undefined && holder !== userId) return true;
+  return target !== undefined && target !== userId;
+}
 
 export function lineStatus(line: { status?: unknown }): ItemStatus {
   return isItemStatus(line.status) ? line.status : 'needed';

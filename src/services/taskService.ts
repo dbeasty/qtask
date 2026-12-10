@@ -28,6 +28,7 @@ import { HttpError } from '../utils/httpError.js';
 import { applyPercentComplete } from '../utils/percentComplete.js';
 import {
   applyMaterialPatch,
+  assigneeChangeNeedsEditor,
   EXECUTOR_MATERIAL_FIELDS,
   lineStatus,
   newMaterialLine,
@@ -1041,6 +1042,7 @@ export class TaskService {
     source: 'user' | 'ai' = 'user',
     options: { notify?: boolean } = {}
   ) {
+    await this.assertAssignable(userId, taskId, input.assigneeId);
     // Phase 7: what the user last gave this item (price, store, category, unit) fills the
     // fields this add left out.
     const { input: remembered, filled } = await itemMemoryService.prefill(userId, {
@@ -1114,6 +1116,7 @@ export class TaskService {
     const provided = Object.entries(patch).filter(([, value]) => value !== undefined).map(([key]) => key);
     if (provided.length === 0) throw new HttpError(400, 'Nothing to update');
     const executorOnly = provided.every((key) => EXECUTOR_MATERIAL_FIELDS.has(key));
+    await this.assertAssignable(userId, taskId, patch.assigneeId);
     let description = '';
     const result = await this.changeMaterials(
       userId,
@@ -1121,9 +1124,15 @@ export class TaskService {
       subtaskPath,
       executorOnly ? 'executor' : 'editor',
       source,
-      (lines) => {
+      (lines, _task, role) => {
         const line = lines.find((candidate) => String(candidate._id) === lineId);
         if (!line) throw new HttpError(404, 'Material line not found');
+        if (
+          !roleAtLeast(role, 'editor') &&
+          assigneeChangeNeedsEditor(line.assigneeId, patch.assigneeId, userId)
+        ) {
+          throw new HttpError(403, 'Only editors can assign items to someone else');
+        }
         applyMaterialPatch(line, patch, userId);
         description = String(line.description ?? '');
         return { action: 'material.updated', lineId, details: { description: line.description, ...patch } };
@@ -1326,6 +1335,21 @@ export class TaskService {
     });
   }
 
+  /**
+   * A shopping line can be assigned to anyone who can see its task: the task's owner or a
+   * member of one of its projects. Yourself always qualifies (you are making the request).
+   */
+  private async assertAssignable(userId: string, taskId: string, assigneeId: string | null | undefined) {
+    if (typeof assigneeId !== 'string' || !assigneeId.trim()) return;
+    const target = assigneeId.trim();
+    if (target === userId) return;
+    // Say nothing about the assignee until we know the caller may see the task at all.
+    const mine = await this.loadAccessibleTaskWithRole(userId, taskId, 'viewer').catch(() => null);
+    if (!mine) return;
+    const visible = await this.loadAccessibleTaskWithRole(target, taskId, 'viewer').catch(() => null);
+    if (!visible) throw new HttpError(400, 'Assignee must be someone who can see this list');
+  }
+
   private materialOwner(task: TaskDoc, subtaskPath: string[]): Record<string, unknown> {
     const owner =
       subtaskPath.length === 0
@@ -1364,7 +1388,8 @@ export class TaskService {
     source: 'user' | 'ai',
     mutate: (
       lines: Array<Record<string, unknown>>,
-      task: TaskDoc
+      task: TaskDoc,
+      role: ProjectRole
     ) => {
       action: string;
       lineId: string;
@@ -1385,7 +1410,7 @@ export class TaskService {
         const lines = Array.isArray(owner.materials)
           ? [...(owner.materials as Array<Record<string, unknown>>)]
           : [];
-        outcome = mutate(lines, task);
+        outcome = mutate(lines, task, loaded.role);
         owner.materials = lines;
         // replaceOne does not stamp updatedAt; the default shopping list is "the list used last"
         // (findDefaultShoppingList), so an item change has to count as a use.

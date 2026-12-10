@@ -63,6 +63,7 @@ export function ProjectShoppingPanel({ projectId, refreshKey = 0, onOpenTask, on
           {needed.length > 0 ? (
             <ShoppingRowList
               rows={needed}
+              people={list.people}
               showNeededBy
               showStore
               onOpenTask={
@@ -92,6 +93,7 @@ export function ProjectShoppingPanel({ projectId, refreshKey = 0, onOpenTask, on
               {showDone && (
                 <ShoppingRowList
                   rows={done}
+                  people={list.people}
                   onOpenTask={
                     onOpenTask ? (taskId, path, sourceProjectId) => onOpenTask(taskId, path, sourceProjectId ?? projectId) : undefined
                   }

@@ -14,7 +14,7 @@ import {
   type Store,
   type StoreLocation,
 } from '@qtask/shared';
-import { groupLines, type GroupBy, type ShoppingLine, type ShoppingSection } from './shoppingView';
+import { groupLines, type GroupBy, type GroupOptions, type ShoppingLine, type ShoppingSection } from './shoppingView';
 
 /** Store names from the list's lines and the saved stores, one per name (case-insensitive), sorted. */
 export function storeChoices(lineStores: readonly string[], saved: readonly Pick<Store, 'name'>[]): string[] {
@@ -58,9 +58,10 @@ export function sectionsForStore(
   lines: ShoppingLine[],
   groupBy: GroupBy,
   store: Pick<Store, 'categoryOrder'> | null,
-  locations: ReadonlyMap<string, StoreLocation>
+  locations: ReadonlyMap<string, StoreLocation>,
+  options: GroupOptions = {}
 ): StoreSections {
-  const base = groupLines(lines, groupBy);
+  const base = groupLines(lines, groupBy, options);
   if (!store || groupBy !== 'category') return base;
   const needed = base.needed.flatMap((s) => s.data);
   const groups = groupForStore(needed, (l) => ({ description: l.line.description, category: l.line.category }), {

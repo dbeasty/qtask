@@ -1,7 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  anyAssigned,
+  assigneeLabel,
   isItemSatisfied,
+  matchesAssigneeFilter,
   normalizeItemKey,
   parseShoppingItem,
   parseShoppingList,
@@ -66,4 +69,27 @@ test('totals split spent and remaining', () => {
     { description: 'e', quantity: 1, unitPrice: 7, status: 'skipped' },
   ]);
   assert.deepEqual(totals, { spent: 29, remaining: 12, spentEstimate: 25, satisfied: 4, total: 5 });
+});
+
+test('assignee filter: all, mine, mine plus unclaimed', () => {
+  assert.equal(matchesAssigneeFilter({ assigneeId: 'ada' }, 'all', 'me'), true);
+  assert.equal(matchesAssigneeFilter({ assigneeId: 'me' }, 'mine', 'me'), true);
+  assert.equal(matchesAssigneeFilter({}, 'mine', 'me'), false);
+  assert.equal(matchesAssigneeFilter({}, 'mine_unclaimed', 'me'), true);
+  assert.equal(matchesAssigneeFilter({ assigneeId: 'ada' }, 'mine_unclaimed', 'me'), false);
+  // Without knowing who "me" is, nothing is mine.
+  assert.equal(matchesAssigneeFilter({ assigneeId: 'me' }, 'mine', undefined), false);
+});
+
+test('assignee label names one person, pairs, then counts', () => {
+  const names: Record<string, string> = { a: 'Ada', b: 'Bo' };
+  const nameOf = (id: string) => names[id] ?? null;
+  assert.equal(assigneeLabel([], nameOf), null);
+  assert.equal(assigneeLabel(['a'], nameOf), 'Ada');
+  assert.equal(assigneeLabel(['a', 'b'], nameOf), 'Ada & Bo');
+  assert.equal(assigneeLabel(['a', 'b', 'c'], nameOf), '3 people');
+  assert.equal(assigneeLabel(['c'], nameOf), 'someone');
+  assert.equal(assigneeLabel(['a'], nameOf, { partlyUnassigned: true }), 'Ada + unclaimed');
+  assert.equal(anyAssigned([{}, { assigneeId: 'a' }]), true);
+  assert.equal(anyAssigned([{}]), false);
 });

@@ -41,6 +41,8 @@ export interface MaterialLineShoppingFields {
   purchasedBy?: string;
   /** Who added the line through the per-item endpoint (shared lists show it). */
   addedBy?: string;
+  /** Who is picking it up (intent, set up front); `purchasedBy` is who actually did. */
+  assigneeId?: string;
   note?: string;
   url?: string;
 }
@@ -71,6 +73,7 @@ export interface MaterialLineInput {
   purchasedAt?: Date | string | null;
   purchasedBy?: string | null;
   addedBy?: string | null;
+  assigneeId?: string | null;
   note?: string | null;
   url?: string | null;
 }

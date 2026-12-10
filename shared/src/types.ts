@@ -38,6 +38,8 @@ export interface MaterialLine {
   purchasedBy?: string;
   /** Who added the line (per-item adds only). */
   addedBy?: string;
+  /** Who is picking it up (intent, set up front); `purchasedBy` is who actually did. */
+  assigneeId?: string;
   note?: string;
   url?: string;
 }
@@ -57,6 +59,7 @@ export interface MaterialLineInput {
   store?: string | null;
   status?: ItemStatus | null;
   purchasedAt?: string | null;
+  assigneeId?: string | null;
   note?: string | null;
   url?: string | null;
 }

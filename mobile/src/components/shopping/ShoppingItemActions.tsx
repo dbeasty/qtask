@@ -13,6 +13,10 @@ interface Props {
   onDelete: (item: ShoppingLine) => void;
   /** Take a photo of the item (camera on check-off); shown when given. */
   onPhoto?: (item: ShoppingLine) => void;
+  /** "I'll get it": shown when given (the screen decides who may claim what). */
+  onClaim?: (item: ShoppingLine) => void;
+  /** "Not getting it": let go of your own claim; shown when given. */
+  onRelease?: (item: ShoppingLine) => void;
 }
 
 const STATUS_ACTIONS: { status: ItemStatus; label: string }[] = [
@@ -23,7 +27,17 @@ const STATUS_ACTIONS: { status: ItemStatus; label: string }[] = [
 ];
 
 /** Bottom sheet of item actions (works the same on iOS and Android). */
-export function ShoppingItemActions({ item, onClose, onStatus, onPrice, onEdit, onDelete, onPhoto }: Props) {
+export function ShoppingItemActions({
+  item,
+  onClose,
+  onStatus,
+  onPrice,
+  onEdit,
+  onDelete,
+  onPhoto,
+  onClaim,
+  onRelease,
+}: Props) {
   const insets = useSafeAreaInsets();
   const current = item?.line.status ?? 'needed';
   const act = (fn: (i: ShoppingLine) => void) => () => {
@@ -42,6 +56,8 @@ export function ShoppingItemActions({ item, onClose, onStatus, onPrice, onEdit, 
         {STATUS_ACTIONS.filter((a) => a.status !== current).map((a) => (
           <SheetButton key={a.status} label={a.label} onPress={act((i) => onStatus(i, a.status))} />
         ))}
+        {onClaim && <SheetButton label="I'll get it" onPress={act(onClaim)} />}
+        {onRelease && <SheetButton label="Not getting it" onPress={act(onRelease)} />}
         <SheetButton label="Set price paid" onPress={act(onPrice)} />
         {onPhoto && <SheetButton label="📷 Photo of it" onPress={act(onPhoto)} />}
         <SheetButton label="Edit" onPress={act(onEdit)} />
