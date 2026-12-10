@@ -129,6 +129,8 @@ export interface AttachmentDoc extends TimestampedDoc {
   height: number;
   bytes: number;
   sha256: string;
+  /** sha256 of the thumbnail bytes (the image's own when it is its thumbnail). Older photos lack it. */
+  thumbSha256?: string;
   caption?: string;
   takenAt?: Date;
   createdBy: string;

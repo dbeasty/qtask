@@ -7,6 +7,7 @@
  * network call at all, which is what "works offline, syncs when signed in" means.
  */
 
+import { isBlobTransport, syncBlobs, type BlobStore, type BlobSyncResult } from './blobs.js';
 import type { SyncEngine } from './engine.js';
 import { HttpSyncTransport, SyncTransportError } from './transport.js';
 import type { SyncResult, SyncStatus, SyncTransport } from './types.js';
@@ -31,6 +32,12 @@ export interface DeviceSyncClientOptions {
   /** 0..1 randomness source, injectable for tests. */
   random?: () => number;
   onStatus?: (status: ClientStatus) => void;
+  /**
+   * This device's photo bytes. After each successful round the client fetches the bytes it
+   * lacks from the hub and pushes the ones the hub lacks (photos taken offline), by sha256.
+   * A blob failure is reported in `status().lastBlobError` and never fails the round.
+   */
+  blobs?: BlobStore;
 }
 
 export interface ClientStatus {
@@ -42,6 +49,9 @@ export interface ClientStatus {
   nextAttemptAt?: string;
   pendingChanges: number;
   sync: SyncStatus;
+  /** The last photo-bytes exchange with the hub. */
+  lastBlobs?: Pick<BlobSyncResult, 'fetched' | 'pushed' | 'unsupported'> & { refused: number; rejected: number };
+  lastBlobError?: string;
 }
 
 export class DeviceSyncClient {
@@ -59,6 +69,8 @@ export class DeviceSyncClient {
   private lastResult?: ClientStatus['lastResult'];
   private nextAttemptAt?: number;
   private running = false;
+  private lastBlobs?: ClientStatus['lastBlobs'];
+  private lastBlobError?: string;
 
   constructor(options: DeviceSyncClientOptions) {
     this.engine = options.engine;
@@ -158,6 +170,7 @@ export class DeviceSyncClient {
     this.emit();
     try {
       const result = await this.engine.syncWith(this.transport);
+      await this.syncBlobs();
       this.failures = 0;
       this.lastError = undefined;
       this.lastResult = {
@@ -190,6 +203,24 @@ export class DeviceSyncClient {
     }
   }
 
+  private async syncBlobs(): Promise<void> {
+    const blobs = this.options.blobs;
+    if (!blobs || !isBlobTransport(this.transport)) return;
+    try {
+      const r = await syncBlobs(blobs, this.transport);
+      this.lastBlobs = {
+        fetched: r.fetched,
+        pushed: r.pushed,
+        refused: r.refused.length,
+        rejected: r.rejected.length,
+        ...(r.unsupported ? { unsupported: true } : {}),
+      };
+      this.lastBlobError = undefined;
+    } catch (error) {
+      this.lastBlobError = (error as Error).message;
+    }
+  }
+
   async status(): Promise<ClientStatus> {
     const sync = await this.engine.status();
     return {
@@ -201,6 +232,8 @@ export class DeviceSyncClient {
       nextAttemptAt: this.nextAttemptAt ? new Date(this.nextAttemptAt).toISOString() : undefined,
       pendingChanges: sync.pendingChanges,
       sync,
+      ...(this.lastBlobs ? { lastBlobs: this.lastBlobs } : {}),
+      ...(this.lastBlobError ? { lastBlobError: this.lastBlobError } : {}),
     };
   }
 

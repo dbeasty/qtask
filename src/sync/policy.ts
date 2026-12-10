@@ -13,7 +13,7 @@ import type { ReplicatedCollection } from './types.js';
  * captured before comments and attachments, and projects before tasks.
  *
  * `attachments` replicates the photo *documents* only; the image bytes stay in object storage
- * and are fetched through the authenticated routes (docs/Shopping_Plan.md §4).
+ * and move between peers by sha256 in `blobs.ts` (docs/Shopping_Plan.md §4, Phase 8b).
  *
  * `stores` and `storeLocations` (§3.6) carry their project id, so they scope like tasks: a
  * project's stores reach its members, a store without a project stays with its creator.

@@ -304,6 +304,8 @@ const attachmentSchema = new Schema(
     height: { type: Number, min: 0, default: 0 },
     bytes: { type: Number, min: 0, required: true },
     sha256: { type: String, required: true },
+    // The thumbnail's own hash, so a peer can fetch and verify just the thumbnail (Phase 8b).
+    thumbSha256: { type: String },
     caption: { type: String, trim: true, maxlength: 500 },
     takenAt: { type: Date },
     createdBy: { type: String, required: true, index: true },

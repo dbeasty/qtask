@@ -58,6 +58,7 @@ import {
 } from '../sync/lan/index.js';
 import { BleTransport, parseBlePairLink } from '../sync/ble/transport.js';
 import { TransportSelector } from '../sync/ble/selector.js';
+import { BlobStore, isBlobTransport, type BlobTransport } from '../sync/blobs.js';
 import type { PeerLinkTransport, SyncPeerLink } from '../sync/transport-contract.js';
 import { createLogger } from '../utils/logger.js';
 import { bleRadio } from './ble.js';
@@ -185,6 +186,8 @@ export class LocalSync {
   selector?: TransportSelector;
   coordinator?: LanSyncCoordinator;
   cloud?: DeviceSyncClient;
+  /** Photo bytes, exchanged with peers and the cloud by sha256 (shopping plan Phase 8b). */
+  blobs?: BlobStore;
   private cloudConfig?: CloudConfig;
   private cloudStatus?: ClientStatus;
   private settings: Settings = {};
@@ -277,6 +280,14 @@ export class LocalSync {
     if (this.started) return;
     this.started = true;
     const env = this.env;
+    // Loaded here, not at import: config and storage are only wanted once the device runs.
+    const { config } = await import('../config/index.js');
+    const { getObjectStorage } = await import('../services/storage/index.js');
+    this.blobs = new BlobStore({
+      engine: this.engine,
+      storage: () => getObjectStorage(),
+      limits: { maxFullBytes: config.attachments.maxPhotoBytes, maxThumbBytes: config.attachments.maxThumbBytes },
+    });
     let port = this.settings.lanPort ?? 0;
     if (port && !(await portIsFree(port))) port = 0;
     const mdnsPort = env.QTASK_SYNC_MDNS_PORT ? Number(env.QTASK_SYNC_MDNS_PORT) : undefined;
@@ -310,6 +321,11 @@ export class LocalSync {
       shouldInitiate: (link) => this.identity.info.nodeId < link.peerId,
       service: this.service(),
       wrapTransport: (rpc) => this.clientTransport(rpc),
+      blobs: this.blobs,
+      onBlobs: (peerId, r) => {
+        if (r.fetched || r.pushed) log.info('photo bytes exchanged', { peerId, fetched: r.fetched, pushed: r.pushed });
+        if (r.fetched) this.bump();
+      },
       onResult: (peerId, result) => this.onRoundResult(peerId, result),
       onError: (peerId, error) => this.onRoundError(peerId, error),
     });
@@ -370,7 +386,12 @@ export class LocalSync {
   }
 
   private clientTransport(inner: SyncTransport): SyncTransport {
+    // Photo-byte calls pass straight through (no owner exchange or flush is needed for them).
+    const blobs: Partial<BlobTransport> = isBlobTransport(inner)
+      ? { blobNeed: (r) => inner.blobNeed(r), blobGet: (r) => inner.blobGet(r), blobPut: (r) => inner.blobPut(r) }
+      : {};
     return {
+      ...blobs,
       kind: inner.kind,
       hello: async (req) => {
         const res = await inner.hello({ ...req, owner: this.owner.ownerId } as HelloRequest);
@@ -709,6 +730,7 @@ export class LocalSync {
       transport,
       getToken: () => this.cloudConfig?.token,
       debounceMs: 1_000,
+      blobs: this.blobs,
       onStatus: (s) => {
         const before = this.cloudStatus?.lastSyncedAt;
         this.cloudStatus = s;
