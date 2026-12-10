@@ -85,6 +85,7 @@ export function ShoppingPage({ refreshKey = 0, onOpenTask, onChanged }: Shopping
                     rows={category.rows}
                     showNeededBy
                     projectNames={list.projects}
+                    people={list.people}
                     onOpenTask={onOpenTask}
                     onChanged={() => {
                       void load();

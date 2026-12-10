@@ -6,7 +6,7 @@
  */
 
 import { collection } from '../data/index.js';
-import type { TaskDoc } from '../data/documents.js';
+import type { TaskDoc, UserDoc } from '../data/documents.js';
 import { roleAtLeast, type ProjectRole } from '../types/project.js';
 import type { ItemStatus } from '../types/task.js';
 import { lineStatus, normalizeItemKey } from '../utils/materialLine.js';
@@ -14,6 +14,10 @@ import { projectService } from './projectService.js';
 
 function taskDocs() {
   return collection<TaskDoc>('tasks');
+}
+
+function userDocs() {
+  return collection<UserDoc>('users');
 }
 
 export interface ShoppingSource {
@@ -38,6 +42,8 @@ export interface ShoppingSource {
   /** Due date of the node using the line (nearest ancestor's when it has none). */
   dueDate?: string;
   addedBy?: string;
+  /** Who is picking it up. */
+  assigneeId?: string;
   purchasedBy?: string;
   purchasedAt?: string;
   /** The user may check this line off (executor or better). */
@@ -65,6 +71,13 @@ export interface ShoppingRow {
   estimate: number;
   /** Purchased sources at the actual price (estimate when none entered). */
   spent: number;
+  /**
+   * Distinct assignees of the sources still needed (of all sources when none are), sorted.
+   * Empty = nobody has claimed it; more than one = the row is split between people.
+   */
+  assigneeIds: string[];
+  /** Some of those sources have no assignee (only meaningful when `assigneeIds` is not empty). */
+  partlyUnassigned: boolean;
   sources: ShoppingSource[];
 }
 
@@ -151,6 +164,8 @@ export function collectTaskSources(
       if (dueDate) source.dueDate = dueDate;
       const addedBy = str(line.addedBy);
       if (addedBy) source.addedBy = addedBy;
+      const assigneeId = str(line.assigneeId);
+      if (assigneeId) source.assigneeId = assigneeId;
       const purchasedBy = str(line.purchasedBy);
       if (purchasedBy) source.purchasedBy = purchasedBy;
       const purchasedAt = iso(line.purchasedAt);
@@ -187,6 +202,8 @@ export function mergeShoppingSources(sources: ShoppingSource[], options: { bySto
         neededBy: null,
         estimate: 0,
         spent: 0,
+        assigneeIds: [],
+        partlyUnassigned: false,
         sources: [],
       };
       if (source.unit) row.unit = source.unit;
@@ -212,7 +229,10 @@ export function mergeShoppingSources(sources: ShoppingSource[], options: { bySto
         ? [...statuses][0]!
         : 'purchased';
     const needed = row.sources.filter((source) => source.status === 'needed');
-    row.neededBy = earliest((needed.length > 0 ? needed : row.sources).map((source) => source.dueDate));
+    const relevant = needed.length > 0 ? needed : row.sources;
+    row.neededBy = earliest(relevant.map((source) => source.dueDate));
+    row.assigneeIds = [...new Set(relevant.map((source) => source.assigneeId).filter((id): id is string => Boolean(id)))].sort();
+    row.partlyUnassigned = row.assigneeIds.length > 0 && relevant.some((source) => !source.assigneeId);
     row.quantity = Math.round(row.quantity * 1000) / 1000;
     row.neededQuantity = Math.round(row.neededQuantity * 1000) / 1000;
     row.estimate = Math.round(row.estimate * 100) / 100;
@@ -269,6 +289,18 @@ function totalsOf(rows: ShoppingRow[]) {
   };
 }
 
+/** Display names for everyone a row is assigned to, so clients need no member list. */
+async function peopleOf(rows: ShoppingRow[]): Promise<Record<string, string>> {
+  const ids = [...new Set(rows.flatMap((row) => row.sources.map((source) => source.assigneeId)))].filter(
+    (id): id is string => Boolean(id)
+  );
+  if (ids.length === 0) return {};
+  const users = await userDocs().find({ _id: { $in: ids } }, { select: 'email displayName' });
+  return Object.fromEntries(
+    users.map((user) => [String(user._id), user.displayName || String(user.email ?? '').split('@')[0] || 'someone'])
+  );
+}
+
 export class ShoppingService {
   /** GET /api/projects/:id/shopping — every line in the project and its sub-projects. */
   async getProjectShopping(userId: string, projectId: string) {
@@ -297,7 +329,7 @@ export class ShoppingService {
       sources.push(...collectTaskSources(task, role, inSubtree));
     }
     const rows = sortProjectRows(mergeShoppingSources(sources));
-    return { projectId, role: projectRole, rows, totals: totalsOf(rows) };
+    return { projectId, role: projectRole, rows, totals: totalsOf(rows), people: await peopleOf(rows) };
   }
 
   /**
@@ -340,6 +372,7 @@ export class ShoppingService {
       rows,
       totals: totalsOf(rows),
       projects,
+      people: await peopleOf(rows),
     };
   }
 }

@@ -9,6 +9,8 @@ import {
   materialsPending,
   memberName,
   nextRowStatus,
+  projectMembers,
+  rowAssigneeText,
   sourcesToPatch,
   stepsToShoppingItems,
 } from '../client/src/utils/shopping.ts';
@@ -222,5 +224,65 @@ describe('client cost rollup follows shopping status', async () => {
       spent: 24,
       remaining: 5,
     });
+  });
+});
+
+describe('who is getting it (web)', () => {
+  const lines = [
+    line('Milk', { assigneeId: 'me' }),
+    line('Eggs', { assigneeId: 'ada' }),
+    line('Bread'),
+    line('Tea', { assigneeId: 'me', status: 'purchased' }),
+  ];
+  const nameOf = (id: string) => (id === 'ada' ? 'Ada' : null);
+
+  it('filters to mine, or mine plus unclaimed', () => {
+    const mine = groupShoppingLines(lines, 'none', null, { who: 'mine', currentUserId: 'me' });
+    assert.deepEqual(mine.groups.flatMap((g) => g.lines.map((l) => l.description)), ['Milk']);
+    assert.deepEqual(mine.inCart.map((l) => l.description), ['Tea']);
+    const open = groupShoppingLines(lines, 'none', null, { who: 'mine_unclaimed', currentUserId: 'me' });
+    assert.deepEqual(open.groups.flatMap((g) => g.lines.map((l) => l.description)), ['Milk', 'Bread']);
+    const all = groupShoppingLines(lines, 'none', null, { currentUserId: 'me' });
+    assert.equal(all.groups[0]!.lines.length, 3);
+  });
+
+  it('groups by assignee: you first, unclaimed last', () => {
+    const { groups } = groupShoppingLines(lines, 'assignee', null, { currentUserId: 'me', nameOf });
+    assert.deepEqual(
+      groups.map((g) => [g.label, g.lines.map((l) => l.description)]),
+      [['You', ['Milk']], ['Ada', ['Eggs']], ['Anyone', ['Bread']]]
+    );
+  });
+
+  it('lists project members as candidates, owner first, without duplicates', () => {
+    const project = {
+      userId: 'o',
+      ownerEmail: 'owner@example.com',
+      collaborators: [
+        { userId: 'a', email: 'ada@example.com', displayName: 'Ada', role: 'editor' as const },
+        { userId: 'o', email: 'owner@example.com', role: 'viewer' as const },
+      ],
+    };
+    assert.deepEqual(projectMembers(project), [
+      { userId: 'o', name: 'owner' },
+      { userId: 'a', name: 'Ada' },
+    ]);
+    assert.deepEqual(projectMembers(null), []);
+  });
+
+  it('describes a merged row: nobody, one person, or split', () => {
+    const people = { ada: 'Ada', bo: 'Bo' };
+    assert.equal(rowAssigneeText({ assigneeIds: [], partlyUnassigned: false }, people, 'me'), null);
+    assert.equal(rowAssigneeText({ assigneeIds: ['ada'], partlyUnassigned: false }, people, 'me'), 'Ada is getting it');
+    assert.equal(rowAssigneeText({ assigneeIds: ['me'], partlyUnassigned: false }, people, 'me'), "you're getting it");
+    assert.equal(rowAssigneeText({ assigneeIds: ['ada', 'me'], partlyUnassigned: false }, people, 'me'), 'getting it: Ada & you');
+    assert.equal(
+      rowAssigneeText({ assigneeIds: ['ada'], partlyUnassigned: true }, people, 'me'),
+      'getting it: Ada + unclaimed'
+    );
+    assert.equal(
+      rowAssigneeText({ assigneeIds: ['ada', 'bo', 'zed'], partlyUnassigned: false }, people, 'me'),
+      'getting it: 3 people'
+    );
   });
 });

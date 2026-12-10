@@ -54,7 +54,7 @@ These modify data; the user must approve before they become visible:
 - `share_task` — add collaborator to the task's project and assign them
 - `add_task_link` — link two tasks (related, blocking, blocked_by)
 - `add_shopping_items` — add items to a shopping list (default list when no `taskId`)
-- `update_shopping_item` — check off one item, record its actual price, or edit it
+- `update_shopping_item` — check off one item, record its actual price, edit it, or say who is picking it up (`assigneeId`: the user id of someone who can see the list; `null` clears it)
 - `plan_materials` — propose an estimated materials list for a task
 
 When you need a write tool, invoke it via the tool API. The user will see a proposal and can approve or reject it.

@@ -3,6 +3,7 @@ import type { OutboxOp } from './outbox';
 import {
   applyPendingOps,
   editPatch,
+  filterByAssignee,
   filterByStore,
   flattenTaskLines,
   formatQuantity,
@@ -130,5 +131,50 @@ describe('formatting and input', () => {
     expect(editPatch(l, values)).toEqual({});
     expect(editPatch(l, { ...values, actualUnitPrice: 1.1 })).toEqual({ actualUnitPrice: 1.1 });
     expect(editPatch(l, { ...values, store: '', quantity: 2 })).toEqual({ store: null, quantity: 2 });
+  });
+});
+
+describe('who is getting it', () => {
+  const items = flattenTaskLines({
+    subtasks: [],
+    materials: [
+      line('milk', { assigneeId: 'me' }),
+      line('eggs', { assigneeId: 'ada' }),
+      line('bread'),
+    ],
+  });
+
+  it('filters to just mine', () => {
+    expect(filterByAssignee(items, 'mine', 'me').map((l) => l.line._id)).toEqual(['milk']);
+    expect(filterByAssignee(items, 'mine_unclaimed', 'me').map((l) => l.line._id)).toEqual(['milk', 'bread']);
+    expect(filterByAssignee(items, 'all', 'me')).toHaveLength(3);
+  });
+
+  it('groups by who: you first, anyone last', () => {
+    const grouped = groupLines(items, 'assignee', { currentUserId: 'me', nameOf: (id) => (id === 'ada' ? 'Ada' : null) });
+    expect(grouped.needed.map((s) => [s.title, s.data.map((l) => l.line._id)])).toEqual([
+      ['You', ['milk']],
+      ['Ada', ['eggs']],
+      ['Anyone', ['bread']],
+    ]);
+  });
+
+  it('puts the assignee in the edit patch only when it changed', () => {
+    const l = line('milk', { assigneeId: 'ada' });
+    const values = { description: 'milk', quantity: 1, unit: '', unitPrice: 0, category: '', store: '', note: '' };
+    expect(editPatch(l, values)).toEqual({});
+    expect(editPatch(l, { ...values, assigneeId: 'ada' })).toEqual({});
+    expect(editPatch(l, { ...values, assigneeId: 'me' })).toEqual({ assigneeId: 'me' });
+    expect(editPatch(l, { ...values, assigneeId: '' })).toEqual({ assigneeId: null });
+  });
+
+  it('applies a queued assignment offline, and a queued clear', () => {
+    const ops = [
+      { id: '1', type: 'patch', taskId: 't', lineId: 'bread', body: { assigneeId: 'me' } },
+      { id: '2', type: 'patch', taskId: 't', lineId: 'milk', body: { assigneeId: null } },
+    ] as unknown as OutboxOp[];
+    const next = applyPendingOps(items, ops, 't');
+    expect(next.find((l) => l.line._id === 'bread')!.line.assigneeId).toBe('me');
+    expect(next.find((l) => l.line._id === 'milk')!.line.assigneeId).toBeUndefined();
   });
 });

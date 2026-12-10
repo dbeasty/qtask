@@ -5,10 +5,28 @@
  */
 
 // Relative (not '@qtask/shared') so the node test runner can load this file without Vite's alias.
-import { isItemSatisfied, itemStatus, parseShoppingItem } from '../../../shared/src/shopping';
+import {
+  assigneeLabel,
+  isItemSatisfied,
+  itemStatus,
+  matchesAssigneeFilter,
+  parseShoppingItem,
+  UNCLAIMED_LABEL,
+  type AssigneeFilter,
+} from '../../../shared/src/shopping';
+
+export { projectMembers } from '../../../shared/src/shopping';
 import type { ItemStatus, MaterialLine, Project, ShoppingRow, Subtask, Task, TaskStep } from '../types';
 
-export type ShoppingGroupBy = 'category' | 'store' | 'none';
+export type ShoppingGroupBy = 'category' | 'store' | 'assignee' | 'none';
+
+export interface GroupShoppingOptions {
+  /** Only lines this person is getting (and, with `mine_unclaimed`, lines nobody claimed). */
+  who?: AssigneeFilter;
+  currentUserId?: string;
+  /** Names assignees for the `assignee` grouping; "you" for the current user. */
+  nameOf?: (userId: string) => string | null;
+}
 
 export interface ShoppingLineGroup {
   key: string;
@@ -53,9 +71,13 @@ function compareLabels(a: string, b: string, fallback: string): number {
 export function groupShoppingLines(
   lines: ReadonlyArray<MaterialLine>,
   groupBy: ShoppingGroupBy,
-  store?: string | null
+  store?: string | null,
+  options: GroupShoppingOptions = {}
 ): { groups: ShoppingLineGroup[]; inCart: MaterialLine[] } {
-  const visible = lines.filter((line) => lineMatchesStore(line, store));
+  const who = options.who ?? 'all';
+  const visible = lines.filter(
+    (line) => lineMatchesStore(line, store) && matchesAssigneeFilter(line, who, options.currentUserId)
+  );
   const needed = visible.filter((line) => !isItemSatisfied(line));
   const statusOrder: Record<ItemStatus, number> = { purchased: 0, on_hand: 1, skipped: 2, needed: 3 };
   const inCart = visible
@@ -66,6 +88,33 @@ export function groupShoppingLines(
 
   if (groupBy === 'none') {
     return { groups: needed.length > 0 ? [{ key: 'all', label: '', lines: needed }] : [], inCart };
+  }
+
+  if (groupBy === 'assignee') {
+    const groups = new Map<string, ShoppingLineGroup>();
+    for (const line of needed) {
+      const id = line.assigneeId ?? '';
+      let group = groups.get(id);
+      if (!group) {
+        const label = id
+          ? id === options.currentUserId
+            ? 'You'
+            : options.nameOf?.(id) ?? 'Someone else'
+          : UNCLAIMED_LABEL;
+        group = { key: id || '__none__', label, lines: [] };
+        groups.set(id, group);
+      }
+      group.lines.push(line);
+    }
+    // Yours first, unclaimed last, everyone else by name between.
+    const rank = (group: ShoppingLineGroup) =>
+      group.key === options.currentUserId ? 0 : group.key === '__none__' ? 2 : 1;
+    return {
+      groups: [...groups.values()].sort(
+        (a, b) => rank(a) - rank(b) || a.label.localeCompare(b.label, undefined, { sensitivity: 'base' })
+      ),
+      inCart,
+    };
   }
 
   const fallback = groupBy === 'category' ? NO_CATEGORY_LABEL : NO_STORE_LABEL;
@@ -191,4 +240,21 @@ export function sourcesToPatch(row: ShoppingRow, status: ItemStatus) {
     if (status === 'needed') return source.status === 'purchased';
     return source.status === 'needed';
   });
+}
+
+/**
+ * The "who is getting it" text for a merged row, or null when nobody has claimed it. One
+ * person: "Ada is getting it". Split across sources: "getting it: you & Ada (+ unclaimed)".
+ */
+export function rowAssigneeText(
+  row: Pick<ShoppingRow, 'assigneeIds' | 'partlyUnassigned'>,
+  people: Record<string, string> | undefined,
+  currentUserId: string | undefined
+): string | null {
+  const ids = row.assigneeIds ?? [];
+  const nameOf = (id: string) => (id === currentUserId ? 'you' : people?.[id] ?? null);
+  const label = assigneeLabel(ids, nameOf, { partlyUnassigned: row.partlyUnassigned });
+  if (!label) return null;
+  if (ids.length === 1 && !row.partlyUnassigned) return label === 'you' ? "you're getting it" : `${label} is getting it`;
+  return `getting it: ${label}`;
 }

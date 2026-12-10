@@ -40,6 +40,8 @@ const materialShoppingFields = {
   store: z.string().max(120).nullable().optional(),
   status: itemStatusSchema.nullable().optional(),
   purchasedAt: z.string().nullable().optional(),
+  /** Who is picking it up; null clears it. */
+  assigneeId: z.string().max(64).nullable().optional(),
   note: z.string().max(1000).nullable().optional(),
   url: z.string().max(2048).nullable().optional(),
 };
