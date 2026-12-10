@@ -11,6 +11,7 @@
 import { randomBytes } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import { dirname } from 'node:path';
+import type { ElemRec, OrderRec } from './keyed.js';
 import type { ReplicatedCollection } from './types.js';
 
 export interface FieldRec {
@@ -22,6 +23,13 @@ export interface FieldRec {
   h: number;
   /** The field was removed by that write. */
   x?: 1;
+  /**
+   * Keyed arrays only (`keyed.ts`): per-element stamps and tombstones by `_id`. A
+   * record written before per-element merge has none and is upgraded on load.
+   */
+  el?: Record<string, ElemRec>;
+  /** Keyed arrays only: the order register. */
+  o?: OrderRec;
 }
 
 export interface DocRec {

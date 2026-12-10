@@ -165,13 +165,13 @@ interface StoreLocation {      // "where is X in store Y" — remembered, not pe
 Two people in the same store checking items off the shared grocery list is the headline use case, and today it would **lose check-offs**:
 
 - **Online:** the web client sends the *whole* `materials` array on save (`materialsForApi`), so last writer wins.
-- **Offline / device sync:** `src/sync` merges at **top-level field** granularity and treats arrays as atomic — concurrent edits to `materials` → one side wins, the other becomes a `sync_conflict` activity.
+- **Offline / device sync:** `src/sync` merged at **top-level field** granularity and treated arrays as atomic — concurrent edits to `materials` → one side wins, the other becomes a `sync_conflict` activity. Fixed for task-level lists by Phase 8a (below).
 
 Plan:
 
 - **Phase 0 — item-level endpoints.** `PATCH /api/tasks/:id/materials/:lineId` and `POST .../materials` (add), `DELETE .../materials/:lineId`. Implemented as load–modify–save under the existing per-task save lock (`withTaskSaveLock`) plus version-retry save, which covers task and subtask lines alike. Shopping mode only ever uses these, never whole-array saves. This fixes the online case.
 - **Photo bytes and sync.** The sync engine replicates the `attachments` documents but not the image bytes. Online clients upload straight to object storage. A device in local mode (or a phone offline in the store) keeps the image in a local outbox and uploads it, then creates the attachment document. Device-to-device blob transfer over LAN/BLE (fetch missing bytes by `sha256`) is part of Phase 8. Until then a peer shows a "photo not synced yet" placeholder.
-- **Phase 8 — element-level merge in sync** for keyed arrays (`materials`, and `steps` gets it for free): per-element stamps keyed by `_id`, add/remove as per-element tombstones. Until then, document that offline concurrent shopping on the same list may conflict (conflicts are already surfaced in activities, not silently lost).
+- **Phase 8a — element-level merge in sync** for keyed arrays (task `materials` and `steps`): **done** (`src/sync/keyed.ts`, model in `src/sync/README.md`). Per-element, per-sub-field stamps keyed by `_id` in the sync record, removals as element tombstones (delete wins), a deterministic order (an LWW order register, then concurrent additions by when they were added). Two people checking off different items offline both keep their check-offs; the same item's same field is won by the later edit and the loser is a `sync_conflict` activity (`field: "materials.<lineId>.status"`). Peers from before 8a still sync (they see the array as one value; a concurrent write from one falls back to whole-list last-writer-wins, logged). **Still atomic:** lists nested in a subtask (`subtasks[].materials` / `.steps`) — concurrent offline edits there conflict as a whole, as before. Executors' offline check-offs are still refused by the hub (`materials` is not an executor field there); online they use the item endpoints.
 
 ## 5. UX
 
@@ -326,7 +326,7 @@ Status: **implemented, except photos and store locations / walking order** (thos
 - Optional barcode scan (`expo-camera`) to recognise repeat items.
 
 ### Phase 8 — Offline concurrent shopping & photo sync
-- Element-level keyed-array merge in `src/sync/merge.ts` for `materials` (and `steps`), with tests in `tests/sync-*.test.ts` for two devices checking different and the same items over LAN/BLE.
+- **8a, done:** element-level keyed-array merge (`src/sync/keyed.ts`, wired into `merge.ts` / `engine.ts`) for task `materials` and `steps`, tests in `tests/sync-keyed-arrays.test.ts` (two devices + hub: different items, same item, different fields of one item, add vs add, delete vs edit, reorder vs append, steps, rollups recomputed, idempotent re-apply, pre-8a peers and persisted meta, randomized convergence). The engine is transport-agnostic, so this holds over HTTP, LAN and BLE alike. Open: subtask-nested lists stay atomic; executor check-offs through the hub need an element-aware authorizer rule (`src/sync/hub.ts`).
 - Blob transfer between peers by `sha256` over the LAN transport (BLE: thumbnails only, it's too slow for full images).
 
 ### Explicitly later / out of scope
