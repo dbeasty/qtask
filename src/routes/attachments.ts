@@ -7,6 +7,11 @@
  *   GET    /api/attachments/:attachmentId/file | /thumb                bytes (authenticated)
  *   PATCH  /api/attachments/:attachmentId                              { caption?, role? }
  *   DELETE /api/attachments/:attachmentId
+ *
+ * Reading a photo with the vision model (§5.7) — proposals only, applied after review:
+ *   POST   /api/attachments/:attachmentId/read                         { mode: items|receipt|shelf_tag, taskId? } → { proposal }
+ *   POST   /api/attachments/:attachmentId/read/apply-items             { taskId?, subtaskPath?, items } (editor)
+ *   POST   /api/attachments/:attachmentId/read/apply-prices            { taskId?, prices } (executor or better)
  */
 
 import { Router, type NextFunction, type Request, type Response } from 'express';
@@ -16,6 +21,7 @@ import { config } from '../config/index.js';
 import { getUserId } from '../middleware/index.js';
 import { validateBody } from '../middleware/validate.js';
 import { attachmentService } from '../services/attachmentService.js';
+import { PHOTO_READ_MODES, photoVisionService } from '../services/photoVisionService.js';
 import { isPhotoRole, PHOTO_ROLES } from '../types/attachment.js';
 import { HttpError } from '../utils/httpError.js';
 
@@ -170,6 +176,81 @@ attachmentsRouter.delete('/:attachmentId', async (req, res, next) => {
   try {
     await attachmentService.delete(getUserId(req), String(req.params.attachmentId));
     res.status(204).send();
+  } catch (error) {
+    next(error);
+  }
+});
+
+const objectId = z.string().regex(/^[0-9a-f]{24}$/i, 'Invalid id');
+
+const readSchema = z
+  .object({
+    mode: z.enum(PHOTO_READ_MODES),
+    taskId: objectId.optional(),
+  })
+  .strict();
+
+attachmentsRouter.post('/:attachmentId/read', validateBody(readSchema), async (req, res, next) => {
+  try {
+    const { mode, taskId } = req.body as z.infer<typeof readSchema>;
+    const proposal = await photoVisionService.read(getUserId(req), String(req.params.attachmentId), mode, { taskId });
+    res.json({ proposal });
+  } catch (error) {
+    next(error);
+  }
+});
+
+const applyItemsSchema = z
+  .object({
+    taskId: objectId.optional(),
+    subtaskPath: z.array(objectId).max(20).optional(),
+    items: z
+      .array(
+        z
+          .object({
+            description: z.string().trim().min(1).max(500),
+            quantity: z.number().positive().max(100_000).optional(),
+            unit: z.string().trim().max(32).optional(),
+            category: z.string().trim().max(64).optional(),
+          })
+          .strip()
+      )
+      .min(1)
+      .max(100),
+  })
+  .strict();
+
+attachmentsRouter.post('/:attachmentId/read/apply-items', validateBody(applyItemsSchema), async (req, res, next) => {
+  try {
+    const result = await photoVisionService.applyItems(getUserId(req), String(req.params.attachmentId), req.body);
+    res.json(result);
+  } catch (error) {
+    next(error);
+  }
+});
+
+const applyPricesSchema = z
+  .object({
+    taskId: objectId.optional(),
+    prices: z
+      .array(
+        z
+          .object({
+            lineId: objectId,
+            subtaskPath: z.array(objectId).max(20).optional(),
+            actualUnitPrice: z.number().min(0).max(1_000_000),
+          })
+          .strip()
+      )
+      .min(1)
+      .max(150),
+  })
+  .strict();
+
+attachmentsRouter.post('/:attachmentId/read/apply-prices', validateBody(applyPricesSchema), async (req, res, next) => {
+  try {
+    const result = await photoVisionService.applyPrices(getUserId(req), String(req.params.attachmentId), req.body);
+    res.json(result);
   } catch (error) {
     next(error);
   }

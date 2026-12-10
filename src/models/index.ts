@@ -410,10 +410,10 @@ const llmCallMetricSchema = new Schema(
     userId: { type: String, index: true },
     conversationId: { type: String },
     taskId: { type: String },
-    callType: { type: String, enum: ['agent', 'generate', 'embed', 'feedback_vision'], required: true, index: true },
+    callType: { type: String, enum: ['agent', 'generate', 'embed', 'feedback_vision', 'photo_items', 'photo_receipt', 'photo_shelf_tag'], required: true, index: true },
     source: {
       type: String,
-      enum: ['agent_loop', 'project_summary', 'embedding_job', 'semantic_search'],
+      enum: ['agent_loop', 'project_summary', 'embedding_job', 'semantic_search', 'photo_vision'],
       required: true,
     },
     model: { type: String, required: true, index: true },
@@ -446,7 +446,7 @@ const llmDailyMetricSchema = new Schema(
   {
     day: { type: Date, required: true },
     userId: { type: String },
-    callType: { type: String, enum: ['agent', 'generate', 'embed', 'feedback_vision'], required: true },
+    callType: { type: String, enum: ['agent', 'generate', 'embed', 'feedback_vision', 'photo_items', 'photo_receipt', 'photo_shelf_tag'], required: true },
     model: { type: String, required: true },
     calls: { type: Number, default: 0 },
     successes: { type: Number, default: 0 },

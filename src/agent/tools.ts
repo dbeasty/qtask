@@ -851,7 +851,8 @@ export function normalizeToolArgs(
     name === 'add_shopping_items' ||
     name === 'update_shopping_item' ||
     name === 'get_shopping_list' ||
-    name === 'plan_materials'
+    name === 'plan_materials' ||
+    name === 'read_photo'
   ) {
     normalized = normalizeShoppingToolArgs(name, normalized);
   }

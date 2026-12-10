@@ -5,7 +5,7 @@ import {
   finishShoppingTrip,
   updateMaterialItem,
 } from '../api/client';
-import type { ItemStatus, MaterialLine, MaterialLineInput, Project, Task } from '../types';
+import type { Attachment, ItemStatus, MaterialLine, MaterialLineInput, Project, Task } from '../types';
 import { itemStatus, parseShoppingList, shoppingTotals } from '../types';
 import { formatMoney } from '../utils/costRollup';
 import {
@@ -16,7 +16,7 @@ import {
   type ShoppingGroupBy,
 } from '../utils/shopping';
 import { findSubtaskByPath } from '../utils/taskTree';
-import { LinePhotoThumb, PhotoCaptureButton } from './photos';
+import { LinePhotoThumb, PhotoCaptureButton, useTaskPhotos } from './photos';
 
 const GROUP_BY_KEY = 'qtask.shopping.groupBy';
 const ASK_PRICE_KEY = 'qtask.shopping.askPrice';
@@ -111,6 +111,9 @@ export function ShoppingMode({
   const [cartOpen, setCartOpen] = useState(false);
   const [finishing, setFinishing] = useState<{ store: string } | null>(null);
   const [finishBusy, setFinishBusy] = useState(false);
+  const photos = useTaskPhotos();
+  const [receiptPhoto, setReceiptPhoto] = useState<Attachment | null>(null);
+  const canReadReceipt = Boolean(receiptPhoto && photos?.readModes(receiptPhoto).includes('receipt'));
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const seqRef = useRef(0);
@@ -701,9 +704,23 @@ export function ShoppingMode({
                 subtaskPath={photoPath}
                 label="Receipt photo"
                 disabled={finishBusy}
-                onUploaded={() => setNotice('Receipt saved to the task photos')}
+                onUploaded={(photo) => {
+                  setReceiptPhoto(photo);
+                  setNotice('Receipt saved to the task photos');
+                }}
                 onError={setError}
               />
+              {canReadReceipt && (
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={finishBusy}
+                  title="Fill in what each bought item really cost; you review it first"
+                  onClick={() => photos?.readPhoto(receiptPhoto!, 'receipt')}
+                >
+                  Read prices from receipt
+                </button>
+              )}
               <button type="submit" className="primary-button" disabled={finishBusy}>
                 {finishBusy ? 'Saving…' : 'Save trip'}
               </button>

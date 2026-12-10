@@ -16,7 +16,7 @@ import { ShoppingEditModal, type ShoppingEditValues } from '../components/shoppi
 import { ShoppingItemActions } from '../components/shopping/ShoppingItemActions';
 import { ShoppingItemRow } from '../components/shopping/ShoppingItemRow';
 import { PriceModal } from '../components/shopping/PriceModal';
-import { askAndCapture, getPhotoOutbox, PhotoCaptureButton } from '../photos';
+import { askAndCapture, getPhotoOutbox, PhotoCaptureButton, ReadReceiptButton } from '../photos';
 import { usePhotoAccess } from '../photos/usePhotoAccess';
 import { flushShoppingOutbox, shoppingOutbox, useOutboxSnapshot, useShoppingActions } from '../shopping/shoppingSync';
 import {
@@ -363,6 +363,7 @@ export function ShoppingModeScreen({ route, navigation }: any) {
               {photoAccess.canUpdateStatus && (
                 <PhotoCaptureButton taskId={taskId} role="receipt" label="Receipt photo" style={styles.receiptButton} />
               )}
+              <ReadReceiptButton taskId={taskId} access={photoAccess} />
               <TouchableOpacity
                 style={[styles.finishButton, finishTrip.isPending && styles.disabled]}
                 disabled={finishTrip.isPending}

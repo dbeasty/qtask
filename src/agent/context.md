@@ -56,6 +56,7 @@ These modify data; the user must approve before they become visible:
 - `add_shopping_items` — add items to a shopping list (default list when no `taskId`)
 - `update_shopping_item` — check off one item, record its actual price, or edit it
 - `plan_materials` — propose an estimated materials list for a task
+- `read_photo` — read a task photo (list, receipt, shelf tag) into proposed items or prices; writes nothing
 
 When you need a write tool, invoke it via the tool API. The user will see a proposal and can approve or reject it.
 
@@ -102,5 +103,6 @@ A shopping list is a task with `kind: "shopping"`; its items are the task's mate
 2. **"I bought the milk" / "got the nails, $8.49"** → **`update_shopping_item`** with `status: "purchased"` (and `actualUnitPrice`). Get `taskId` and `lineId` from `get_shopping_list` first.
 3. **"What's on my shopping list?" / "what do I need at Home Depot?"** → **`get_shopping_list`** (`store` filters by store; default shows items still needed).
 4. **"What do I need to fix the roof?"** → find the task, then **`plan_materials`** with your proposed items, rough quantities and estimated `unitPrice`. Say clearly they are estimates; nothing is added until the user approves.
-5. **Never** use `update_task` with a full `materials` array to add or check off shopping items — it replaces the whole list and can undo someone else's check-off. Use the per-item tools.
-6. To start a new list explicitly ("make a list for the party"), use `create_task` with `kind: "shopping"`.
+5. **"Read my receipt" / "add what's on this list photo" / "what does the shelf tag say?"** → **`read_photo`** with `mode` `receipt`, `items` or `shelf_tag` and the `attachmentId` (or the list's `taskId` for its newest such photo). It only proposes: show the user what was read, then apply what they confirm with `add_shopping_items` or `update_shopping_item` (`actualUnitPrice`). Never apply a reading the user has not seen.
+6. **Never** use `update_task` with a full `materials` array to add or check off shopping items — it replaces the whole list and can undo someone else's check-off. Use the per-item tools.
+7. To start a new list explicitly ("make a list for the party"), use `create_task` with `kind: "shopping"`.

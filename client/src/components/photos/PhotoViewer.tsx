@@ -1,7 +1,7 @@
 /** Full-screen photo viewer: hold the reference photo up next to the shelf. */
 
 import { useEffect, useState } from 'react';
-import { PHOTO_ROLE_LABELS, type Attachment, type PhotoRole } from '../../types';
+import { PHOTO_READ_LABELS, PHOTO_ROLE_LABELS, type Attachment, type PhotoReadMode, type PhotoRole } from '../../types';
 import { AuthedImage } from './AuthedImage';
 
 interface Props {
@@ -13,11 +13,15 @@ interface Props {
   addableRoles: PhotoRole[];
   onUpdate: (photo: Attachment, patch: { caption?: string | null; role?: PhotoRole }) => Promise<void>;
   onDelete: (photo: Attachment) => Promise<void>;
+  /** "Read this photo" actions for a photo (none when the vision model is off). */
+  readModes?: (photo: Attachment) => PhotoReadMode[];
+  onRead?: (photo: Attachment, mode: PhotoReadMode) => void;
 }
 
-export function PhotoViewer({ photos, index, onIndexChange, onClose, canChange, addableRoles, onUpdate, onDelete }: Props) {
+export function PhotoViewer({ photos, index, onIndexChange, onClose, canChange, addableRoles, onUpdate, onDelete, readModes, onRead }: Props) {
   const photo = photos[Math.min(index, photos.length - 1)]!;
   const editable = canChange(photo);
+  const reads = onRead && readModes ? readModes(photo) : [];
   const [caption, setCaption] = useState(photo.caption ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -128,6 +132,18 @@ export function PhotoViewer({ photos, index, onIndexChange, onClose, canChange, 
             {photo.caption && <span className="photo-viewer-caption-text">{photo.caption}</span>}
           </>
         )}
+        {reads.map((mode) => (
+          <button
+            key={mode}
+            type="button"
+            className="photo-read-button"
+            disabled={busy}
+            title="Suggest changes from this photo; you review them before anything is saved"
+            onClick={() => onRead?.(photo, mode)}
+          >
+            {PHOTO_READ_LABELS[mode]}
+          </button>
+        ))}
         <button type="button" className="photo-viewer-close" aria-label="Close" onClick={onClose}>
           ×
         </button>

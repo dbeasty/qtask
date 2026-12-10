@@ -1307,6 +1307,7 @@ export function TasksPage({
                   canEdit={taskCanEdit}
                   canUpdateStatus={taskCanUpdateStatus}
                   refreshKey={externalRefreshKey}
+                  onTaskChange={applyTaskUpdate}
                 >
                 {shoppingOpen ? (
                   <ShoppingMode

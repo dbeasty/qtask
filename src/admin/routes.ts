@@ -596,7 +596,7 @@ router.get('/ollama/calls', async (req, res, next) => {
     const page = positiveInt(req.query.page, 1, 1_000_000);
     const limit = positiveInt(req.query.limit, 25, 100);
     const filter: Record<string, unknown> = {};
-    if (['agent', 'generate', 'embed', 'feedback_vision'].includes(String(req.query.callType))) {
+    if (['agent', 'generate', 'embed', 'feedback_vision', 'photo_items', 'photo_receipt', 'photo_shelf_tag'].includes(String(req.query.callType))) {
       filter.callType = req.query.callType;
     }
     if (typeof req.query.model === 'string' && req.query.model) filter.model = req.query.model;

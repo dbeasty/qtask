@@ -22,6 +22,7 @@ export const MCP_WRITE_TOOLS = new Set([
   'add_shopping_items',
   'update_shopping_item',
   'plan_materials',
+  'read_photo',
 ]);
 
 export const MCP_SESSION_TOOLS = new Set([
