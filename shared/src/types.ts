@@ -502,6 +502,9 @@ export interface AppNotification {
     authorDisplayName?: string;
     authorEmail?: string;
     subtaskPath?: string[];
+    /** A comment on a shopping item: its line id and description. */
+    materialLineId?: string;
+    itemDescription?: string;
     feedbackId?: string;
     message?: string;
     reason?: string;
@@ -515,6 +518,8 @@ export interface Comment {
   _id: string;
   taskId: string;
   subtaskPath: string[];
+  /** Set on a comment about one shopping item (docs/Shopping_Plan.md §9). */
+  materialLineId?: string;
   userId: string;
   author: UserSummary;
   body: string;

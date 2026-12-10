@@ -42,6 +42,7 @@ import {
   moveAttachments,
   reconcileTaskAttachmentsSafely,
 } from './attachmentCascade.js';
+import { archiveLineComments, deleteLineComments, reconcileLineCommentsSafely, type TripComment } from './commentCascade.js';
 import { enqueueEmbeddingJob } from './embeddingQueue.js';
 import { searchService } from './searchService.js';
 import { escapeRegex } from './searchUtils.js';
@@ -99,8 +100,10 @@ async function saveTaskWithVersionRetry<T extends TaskDoc>(
   for (let attempt = 0; attempt < VERSION_SAVE_MAX_ATTEMPTS; attempt++) {
     try {
       await taskDocs().replaceOne({ _id: current._id }, current);
-      // A whole-list save may have dropped a material line or a subtask: their photos go too.
+      // A whole-list save may have dropped a material line or a subtask: their photos go too,
+      // and so do the line's comments.
       await reconcileTaskAttachmentsSafely(current);
+      await reconcileLineCommentsSafely(current);
       return { task: current, changes };
     } catch (err) {
       if (!isVersionError(err) || attempt === VERSION_SAVE_MAX_ATTEMPTS - 1) {
@@ -1130,6 +1133,8 @@ export class TaskService {
       if (!loaded) return null;
 
       let trip: ShoppingTripSummary | undefined;
+      let finishedLineIds: string[] = [];
+      let lineComments = new Map<string, TripComment[]>();
       const applyUpdate = async (task: typeof loaded.task): Promise<Record<string, unknown>> => {
         const owner = this.materialOwner(task, subtaskPath);
         const lines = Array.isArray(owner.materials)
@@ -1146,12 +1151,21 @@ export class TaskService {
         owner.materials = lines.filter((line) => !finished.includes(line));
         // Their photos (a "purchased" shot taken on check-off, a reference photo) stay on the task.
         await keepPhotosOfFinishedLines(taskId, finished);
+        // Their comments end with the trip: read now, before the save's reconcile deletes them,
+        // and kept in the trip history below.
+        finishedLineIds = finished.map((line) => String(line._id));
+        lineComments = await archiveLineComments(taskId, finishedLineIds);
         finalizeTaskProgress(task);
         return {};
       };
 
       const { task } = await saveTaskWithVersionRetry(taskId, loaded.task, applyUpdate);
       const summary = trip!;
+      for (const entry of [...summary.items, ...summary.skipped]) {
+        const comments = lineComments.get(entry.lineId);
+        if (comments && comments.length > 0) entry.comments = comments;
+      }
+      await deleteLineComments(taskId, finishedLineIds);
       await logActivity({
         taskId,
         userId,
@@ -1332,6 +1346,7 @@ export class TaskService {
       finalizeTaskProgress(task);
       await taskDocs().replaceOne({ _id: task._id }, task);
       await reconcileTaskAttachmentsSafely(task);
+      await reconcileLineCommentsSafely(task);
 
       await logActivity({
         taskId,
@@ -1472,6 +1487,7 @@ export class TaskService {
       await commentDocs().deleteMany({ taskId: sourceTaskId });
       await moveAttachments(sourceTaskId, null, targetTaskId, [...parentPath, subtaskId]);
       await reconcileTaskAttachmentsSafely(targetTask);
+      await reconcileLineCommentsSafely(targetTask);
       await enqueueEmbeddingJob(targetTaskId);
 
       await logActivity({
@@ -1773,6 +1789,7 @@ export class TaskService {
       finalizeTaskProgress(task);
       await taskDocs().replaceOne({ _id: task._id }, task);
       await reconcileTaskAttachmentsSafely(task);
+      await reconcileLineCommentsSafely(task);
       await enqueueEmbeddingJob(taskId);
 
       await logActivity({

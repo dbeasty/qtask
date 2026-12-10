@@ -13,9 +13,12 @@ interface Props {
   onPress: () => void;
   /** Long-press or swipe: on hand / skipped / price / edit / delete. */
   onMenu: () => void;
+  /** Comments on this item (docs/Shopping_Plan.md §9): a badge that opens them. */
+  commentCount?: number;
+  onComments?: () => void;
 }
 
-export function ShoppingItemRow({ item, showStore, onPress, onMenu }: Props) {
+export function ShoppingItemRow({ item, showStore, onPress, onMenu, commentCount = 0, onComments }: Props) {
   const { line } = item;
   const status = line.status ?? 'needed';
   const done = status !== 'needed';
@@ -83,6 +86,16 @@ export function ShoppingItemRow({ item, showStore, onPress, onMenu }: Props) {
               {formatMoney(price * (Number(line.quantity) || 0) || price)}
             </Text>
           ) : null}
+          {commentCount > 0 ? (
+            <TouchableOpacity
+              onPress={onComments}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel={`${commentCount} comment${commentCount === 1 ? '' : 's'} on ${line.description}`}
+            >
+              <Text style={styles.comments}>💬 {commentCount}</Text>
+            </TouchableOpacity>
+          ) : null}
           {item.pending ? (
             <Text style={styles.pending} accessibilityElementsHidden>
               ⏳
@@ -128,4 +141,5 @@ const styles = StyleSheet.create({
   price: { fontSize: 14, color: '#555' },
   priceActual: { color: '#111', fontWeight: '600' },
   pending: { fontSize: 12, marginTop: 2 },
+  comments: { fontSize: 13, color: '#2563eb', marginTop: 2 },
 });

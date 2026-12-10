@@ -256,6 +256,8 @@ const commentSchema = new Schema(
   {
     taskId: { type: String, required: true, index: true },
     subtaskPath: { type: [String], default: [] },
+    // A comment on one shopping item (docs/Shopping_Plan.md §9); absent for task/subtask comments.
+    materialLineId: { type: String },
     userId: { type: String, required: true, index: true },
     body: { type: String, required: true, trim: true, maxlength: 10000 },
     parentId: { type: String, index: true },
@@ -266,6 +268,7 @@ const commentSchema = new Schema(
 
 commentSchema.index({ taskId: 1, createdAt: 1 });
 commentSchema.index({ taskId: 1, subtaskPath: 1, createdAt: 1 });
+commentSchema.index({ taskId: 1, materialLineId: 1, createdAt: 1 });
 commentSchema.index({ body: 'text' });
 
 export const CommentModel = model('Comment', commentSchema);

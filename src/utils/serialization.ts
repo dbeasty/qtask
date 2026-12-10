@@ -237,6 +237,7 @@ export function serializeComment(doc: {
   _id: unknown;
   taskId: string;
   subtaskPath?: string[];
+  materialLineId?: string;
   userId: string;
   body: string;
   parentId?: string;
@@ -248,6 +249,7 @@ export function serializeComment(doc: {
     _id: String(doc._id),
     taskId: doc.taskId,
     subtaskPath: doc.subtaskPath ?? [],
+    ...(doc.materialLineId ? { materialLineId: doc.materialLineId } : {}),
     userId: doc.userId,
     author,
     body: doc.body,

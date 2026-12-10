@@ -4634,6 +4634,26 @@ button.expense-tree-meta:hover {
   color: var(--color-text);
 }
 
+/* Per-item comments (docs/Shopping_Plan.md §9) */
+.shopping-item-comments-badge {
+  flex: none;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 0.85rem;
+  padding: 0.3rem 0.45rem;
+  cursor: pointer;
+}
+
+.shopping-item-comments-badge:hover {
+  background: var(--color-bg-hover);
+}
+
+.shopping-item-comments {
+  margin: 0.25rem 0.75rem 0.5rem 2.5rem;
+}
+
 .shopping-item-menu {
   display: flex;
   flex-wrap: wrap;
