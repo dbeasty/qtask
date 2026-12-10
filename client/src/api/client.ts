@@ -300,7 +300,16 @@ export async function search(query: string): Promise<import('../types').SearchRe
 }
 
 export async function createProject(
-  body: { name: string; description?: string; notes?: string; parentId?: string | null }
+  body: {
+    name: string;
+    description?: string;
+    notes?: string;
+    parentId?: string | null;
+    /** Defaults to 'household' on the server; ignored for a sub-project. */
+    shareMode?: import('../types').ShareMode;
+    /** For 'custom': people who have already accepted an invite from you. */
+    collaborators?: Array<{ userId: string; role?: import('../types').CollaboratorRole }>;
+  }
 ): Promise<{ project: import('../types').Project }> {
   return request('/api/projects', { method: 'POST', body: JSON.stringify(body) });
 }
@@ -351,6 +360,43 @@ export async function addProjectCollaborator(
     method: 'POST',
     body: JSON.stringify(body),
   });
+}
+
+export async function listHousehold(): Promise<{ members: import('../types').HouseholdMember[] }> {
+  return request('/api/household');
+}
+
+/** Adds someone who has already accepted an invite from you. */
+export async function addHouseholdMember(body: {
+  userId: string;
+  role?: import('../types').CollaboratorRole;
+}): Promise<{ members: import('../types').HouseholdMember[] }> {
+  return request('/api/household', { method: 'POST', body: JSON.stringify(body) });
+}
+
+/** Invites anyone; they join the household when they accept. */
+export async function inviteToHousehold(body: {
+  email?: string;
+  userId?: string;
+  role?: import('../types').CollaboratorRole;
+}): Promise<{ invite: import('../types').ProjectInvite }> {
+  return request('/api/household/invites', { method: 'POST', body: JSON.stringify(body) });
+}
+
+export async function updateHouseholdMember(
+  userId: string,
+  role: import('../types').CollaboratorRole
+): Promise<{ members: import('../types').HouseholdMember[] }> {
+  return request(`/api/household/${encodeURIComponent(userId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ role }),
+  });
+}
+
+export async function removeHouseholdMember(
+  userId: string
+): Promise<{ members: import('../types').HouseholdMember[] }> {
+  return request(`/api/household/${encodeURIComponent(userId)}`, { method: 'DELETE' });
 }
 
 export async function listShareContacts(

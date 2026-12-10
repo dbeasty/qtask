@@ -1,6 +1,6 @@
-import type { Project } from '@qtask/shared';
+import type { Project, ShareMode } from '@qtask/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import React, { useState } from 'react';
+import React, { useLayoutEffect, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -10,24 +10,57 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { createProject, listProjects } from '../api/client';
+import { createProject, listHousehold, listProjects } from '../api/client';
+
+const SHARE_OPTIONS: Array<{ mode: ShareMode; label: string }> = [
+  { mode: 'household', label: 'Household' },
+  { mode: 'private', label: 'Just me' },
+];
+
+function shareLabel(project: Project): string | null {
+  if (project.role !== 'owner') return `Shared by ${project.ownerDisplayName || project.ownerEmail}`;
+  if (project.collaborators.length === 0) return null;
+  const count = project.collaborators.length;
+  return `Shared with ${count} ${count === 1 ? 'person' : 'people'}`;
+}
 
 export function ProjectsScreen({ navigation }: any) {
   const queryClient = useQueryClient();
   const [newName, setNewName] = useState('');
+  // "Choose people" lives on the web, where the member picker is; a phone offers the
+  // two choices that need no picking.
+  const [shareMode, setShareMode] = useState<ShareMode>('household');
+
+  useLayoutEffect(() => {
+    navigation.setOptions({
+      headerRight: () => (
+        <TouchableOpacity onPress={() => navigation.navigate('Household')} accessibilityRole="button">
+          <Text style={styles.headerButton}>Household</Text>
+        </TouchableOpacity>
+      ),
+    });
+  }, [navigation]);
 
   const { data, isLoading, error, refetch, isRefetching } = useQuery({
     queryKey: ['projects'],
     queryFn: listProjects,
   });
 
+  const { data: household } = useQuery({
+    queryKey: ['household'],
+    queryFn: listHousehold,
+  });
+
   const createNew = useMutation({
-    mutationFn: () => createProject({ name: newName.trim() }),
+    mutationFn: () => createProject({ name: newName.trim(), shareMode }),
     onSuccess: () => {
       setNewName('');
+      setShareMode('household');
       queryClient.invalidateQueries({ queryKey: ['projects'] });
     },
   });
+
+  const householdSize = household?.length ?? 0;
 
   if (isLoading) {
     return (
@@ -65,7 +98,10 @@ export function ProjectsScreen({ navigation }: any) {
               onPress={() => navigation.navigate('TaskList', { projectId: item._id, projectName: item.name })}
             >
               <Text style={styles.rowTitle}>{item.name}</Text>
-              <Text style={styles.rowMeta}>{Math.round(item.percentComplete)}% complete</Text>
+              <Text style={styles.rowMeta}>
+                {Math.round(item.percentComplete)}% complete
+                {shareLabel(item) ? ` · ${shareLabel(item)}` : ''}
+              </Text>
             </TouchableOpacity>
             {item.canEdit ? (
               <TouchableOpacity
@@ -78,6 +114,28 @@ export function ProjectsScreen({ navigation }: any) {
           </View>
         )}
       />
+      <View style={styles.shareRow}>
+        {SHARE_OPTIONS.map((option) => (
+          <TouchableOpacity
+            key={option.mode}
+            style={[styles.chip, shareMode === option.mode && styles.chipActive]}
+            onPress={() => setShareMode(option.mode)}
+            accessibilityRole="radio"
+            accessibilityState={{ selected: shareMode === option.mode }}
+          >
+            <Text style={[styles.chipText, shareMode === option.mode && styles.chipTextActive]}>
+              {option.label}
+            </Text>
+          </TouchableOpacity>
+        ))}
+        <Text style={styles.shareHint}>
+          {shareMode === 'private'
+            ? 'Only you'
+            : householdSize === 0
+              ? 'Household is empty'
+              : `${householdSize} ${householdSize === 1 ? 'person' : 'people'}`}
+        </Text>
+      </View>
       <View style={styles.addRow}>
         <TextInput
           style={styles.addInput}
@@ -116,11 +174,30 @@ const styles = StyleSheet.create({
   rowMeta: { fontSize: 12, color: '#888', marginTop: 4 },
   editButton: { paddingHorizontal: 16, paddingVertical: 14 },
   editButtonText: { color: '#2563eb', fontSize: 13, fontWeight: '600' },
+  headerButton: { color: '#2563eb', fontSize: 15, fontWeight: '600' },
+  shareRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#eee',
+  },
+  chip: {
+    borderWidth: 1,
+    borderColor: '#ccc',
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+  },
+  chipActive: { backgroundColor: '#2563eb', borderColor: '#2563eb' },
+  chipText: { fontSize: 13, color: '#444' },
+  chipTextActive: { color: '#fff', fontWeight: '600' },
+  shareHint: { fontSize: 12, color: '#888' },
   addRow: {
     flexDirection: 'row',
     padding: 12,
-    borderTopWidth: 1,
-    borderTopColor: '#eee',
     gap: 8,
   },
   addInput: {

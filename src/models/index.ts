@@ -30,6 +30,27 @@ const identityProviderSchema = new Schema(
   { _id: false }
 );
 
+/**
+ * Your household: the people new projects are shared with by default.
+ *
+ * Members are users who already consented to share with you — they accepted an
+ * invite from you at least once — so these are settled user ids. Applying the
+ * household to a new project writes them straight into its collaborators (the
+ * same write grantCollaboratorAccess makes after an acceptance); only *adding*
+ * someone needs that prior consent (src/services/householdService.ts).
+ */
+const householdMemberSchema = new Schema(
+  {
+    userId: { type: String, required: true },
+    role: {
+      type: String,
+      enum: ['editor', 'executor', 'viewer', 'manager'],
+      default: 'editor',
+    },
+  },
+  { _id: false }
+);
+
 const userSchema = new Schema(
   {
     email: { type: String, required: true, unique: true, lowercase: true, trim: true },
@@ -48,6 +69,7 @@ const userSchema = new Schema(
     hourlyRate: { type: Number, min: 0 },
     preferences: { type: userPreferencesSchema, default: () => ({}) },
     identityProviders: { type: [identityProviderSchema], default: [] },
+    household: { type: [householdMemberSchema], default: [] },
   },
   { timestamps: true }
 );
@@ -465,6 +487,23 @@ const projectSchema = new Schema(
     hourlyRate: { type: Number, min: 0 },
     trainingHourlyRate: { type: Number, min: 0 },
     trackingRollup: { type: trackingRollupSchema },
+    /**
+     * Who this project is shared with, as an intent rather than as the current
+     * membership: 'household' follows your household as it changes (members added
+     * later are backfilled, members removed lose it), 'private' and 'custom' never
+     * do. Deliberately not derived from `collaborators` — a project with no
+     * collaborators may be private by choice or household-shared with an empty
+     * household, and the next household change has to tell the two apart.
+     *
+     * Projects stored before this field existed have no value, and are treated as
+     * 'custom': sharing was a per-project decision then, and a household change
+     * must not reach back into them (serializeProject reports them that way).
+     */
+    shareMode: {
+      type: String,
+      enum: ['household', 'custom', 'private'],
+      default: 'household',
+    },
     collaborators: { type: [projectCollaboratorSchema], default: [] },
     embedding: { type: [Number] },
     staging: { type: stagingSchema },
@@ -601,6 +640,11 @@ const inviteSchema = new Schema(
     token: { type: String, required: true, unique: true },
     expiresAt: { type: Date, required: true, index: true },
     respondedAt: { type: Date },
+    /**
+     * Sent from household settings. Accepting puts the invitee in the inviter's
+     * household, which backfills every project of theirs that follows it.
+     */
+    addToHousehold: { type: Boolean, default: false },
   },
   { timestamps: true }
 );

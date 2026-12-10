@@ -6,7 +6,7 @@ import { projectService } from '../services/projectService.js';
 import { inviteService } from '../services/inviteService.js';
 import { projectStoresRouter } from './stores.js';
 import { shoppingService } from '../services/shoppingService.js';
-import { COLLABORATOR_ROLES } from '../types/project.js';
+import { COLLABORATOR_ROLES, SHARE_MODES } from '../types/project.js';
 
 export const projectsRouter = Router();
 
@@ -15,6 +15,12 @@ const addCollaboratorSchema = z
     email: z.string().email().optional(),
     userId: z.string().min(1).optional(),
     role: z.enum(COLLABORATOR_ROLES).optional(),
+    /**
+     * Accepting also joins your household. Must be declared on every schema on the
+     * invite path: zod strips unknown keys, so a missing entry here silently turns a
+     * household invite into a plain project share, with no error anywhere.
+     */
+    addToHousehold: z.boolean().optional(),
   })
   .refine((body) => Boolean(body.email || body.userId), {
     message: 'email or userId is required',
@@ -29,10 +35,28 @@ const createInviteSchema = z
     email: z.string().email().optional(),
     userId: z.string().min(1).optional(),
     role: z.enum(COLLABORATOR_ROLES).optional(),
+    /**
+     * Accepting also joins your household. Must be declared on every schema on the
+     * invite path: zod strips unknown keys, so a missing entry here silently turns a
+     * household invite into a plain project share, with no error anywhere.
+     */
+    addToHousehold: z.boolean().optional(),
   })
   .refine((body) => Boolean(body.email || body.userId), {
     message: 'email or userId is required',
   });
+
+const createProjectSchema = z.object({
+  name: z.string().trim().min(1, 'name is required'),
+  description: z.string().optional(),
+  parentId: z.string().min(1).nullable().optional(),
+  /** Defaults to 'household'; ignored for a sub-project, which follows its parent. */
+  shareMode: z.enum(SHARE_MODES).optional(),
+  /** For 'custom': people who have already accepted an invite from you. */
+  collaborators: z
+    .array(z.object({ userId: z.string().min(1), role: z.enum(COLLABORATOR_ROLES).optional() }))
+    .optional(),
+});
 
 projectsRouter.get('/', async (req, res, next) => {
   try {
@@ -56,24 +80,21 @@ projectsRouter.get('/share-contacts', async (req, res, next) => {
   }
 });
 
-projectsRouter.post('/', async (req, res, next) => {
+projectsRouter.post('/', validateBody(createProjectSchema), async (req, res, next) => {
   try {
     const userId = getUserId(req);
-    const { name, description, parentId } = req.body as {
-      name?: string;
-      description?: string;
-      parentId?: string | null;
-    };
-    if (!name) {
-      res.status(400).json({ error: 'name is required' });
-      return;
-    }
+    const { name, description, parentId, shareMode, collaborators } =
+      req.body as z.infer<typeof createProjectSchema>;
     const project = await projectService.createProject(
       userId,
       name,
       description,
       undefined,
-      parentId
+      parentId,
+      {
+        shareMode,
+        collaborators: collaborators?.map((c) => ({ userId: c.userId, role: c.role ?? 'editor' })),
+      }
     );
     res.status(201).json({ project });
   } catch (error) {
