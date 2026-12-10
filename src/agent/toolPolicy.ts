@@ -14,6 +14,9 @@ const WRITE_TOOLS = new Set([
   'add_shopping_items',
   'update_shopping_item',
   'plan_materials',
+  // Vision proposals (§5.7): reading a private photo with the model needs the user's OK, and its
+  // result is only a proposal — applying it goes through the write tools above, approved again.
+  'read_photo',
 ]);
 
 const STAGED_CREATE_TOOLS = new Set(['create_task', 'create_project']);

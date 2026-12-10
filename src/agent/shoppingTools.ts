@@ -8,7 +8,9 @@
  */
 
 import { z } from 'zod';
+import { attachmentDocs } from '../services/attachmentCascade.js';
 import { conversationService } from '../services/conversationService.js';
+import { isPhotoReadMode, PHOTO_READ_MODES, photoVisionService, type PhotoReadMode } from '../services/photoVisionService.js';
 import { taskService } from '../services/taskService.js';
 import { ITEM_STATUSES, type ItemStatus, type MaterialLineInput } from '../types/task.js';
 import { HttpError } from '../utils/httpError.js';
@@ -519,7 +521,68 @@ export const shoppingToolDefinitions: ToolDefinition[] = [
       );
     },
   },
+  {
+    name: 'read_photo',
+    description:
+      'Read one of the user\'s task photos with the vision model and PROPOSE shopping changes from it: mode "items" (a handwritten list, whiteboard or guide page → items to add), "receipt" (→ actual prices for the list\'s purchased items) or "shelf_tag" (→ price, aisle/bay). Writes nothing: show the user what was read, then apply only what they confirm with add_shopping_items / update_shopping_item. Give attachmentId, or taskId to use that task\'s newest matching photo.',
+    parameters: {
+      type: 'object',
+      properties: {
+        mode: { type: 'string', enum: [...PHOTO_READ_MODES] },
+        attachmentId: { type: 'string', description: 'Photo id' },
+        taskId: {
+          type: 'string',
+          description: 'Shopping list (task) id: the list to propose for, and where to find the newest photo when attachmentId is omitted',
+        },
+      },
+      required: ['mode'],
+    },
+    zodShape: {
+      mode: z.enum(PHOTO_READ_MODES).describe('items | receipt | shelf_tag'),
+      attachmentId: objectIdSchema.optional().describe('Photo id'),
+      taskId: objectIdSchema.optional().describe('Shopping list (task) id'),
+    },
+    async execute(userId, input) {
+      const mode = input.mode as PhotoReadMode;
+      const taskId = input.taskId as string | undefined;
+      let attachmentId = input.attachmentId as string | undefined;
+      if (!attachmentId) {
+        if (!taskId) return err('Give attachmentId or taskId');
+        attachmentId = await newestPhotoFor(userId, taskId, mode);
+        if (!attachmentId) return err(`No ${mode === 'receipt' ? 'receipt ' : ''}photo on that task`);
+      }
+      const proposal = await photoVisionService.read(userId, attachmentId, mode, taskId ? { taskId } : {});
+      return ok(
+        JSON.stringify(
+          {
+            proposal,
+            note:
+              'Nothing was written. Show the user what was read and ask which to keep. Apply items with add_shopping_items (taskId above) and prices with update_shopping_item (actualUnitPrice, lineId, subtaskPath).',
+          },
+          null,
+          2
+        )
+      );
+    },
+  },
 ];
+
+/** Photo roles to look in, best first, when read_photo is given a task instead of a photo. */
+const PHOTO_ROLES_FOR_MODE: Record<PhotoReadMode, string[]> = {
+  items: ['reference', 'general'],
+  receipt: ['receipt'],
+  shelf_tag: ['location', 'purchased', 'reference', 'general'],
+};
+
+async function newestPhotoFor(userId: string, taskId: string, mode: PhotoReadMode): Promise<string | undefined> {
+  await taskService.assertTaskAccess(userId, taskId, 'viewer');
+  const photos = await attachmentDocs().find({ taskId }, { sort: { createdAt: -1 } });
+  for (const role of PHOTO_ROLES_FOR_MODE[mode]) {
+    const photo = photos.find((candidate) => candidate.role === role);
+    if (photo) return String(photo._id);
+  }
+  return undefined;
+}
 
 /** Status words small models use for a check-off, mapped to item statuses. */
 const STATUS_ALIASES: Record<string, ItemStatus> = {
@@ -652,6 +715,28 @@ export function normalizeShoppingToolArgs(name: string, args: Record<string, unk
     for (const key of ['id', 'store', 'scope', 'status']) {
       if (normalized[key] === '' || normalized[key] === null) delete normalized[key];
     }
+  }
+
+  if (name === 'read_photo') {
+    for (const alias of ['photoId', 'photo_id', 'attachment_id', 'imageId', 'id']) {
+      if (!normalized.attachmentId && typeof normalized[alias] === 'string') {
+        normalized.attachmentId = normalized[alias];
+        delete normalized[alias];
+      }
+    }
+    if (typeof normalized.mode === 'string') {
+      const key = normalized.mode.trim().toLowerCase().replace(/[\s-]+/g, '_');
+      normalized.mode = isPhotoReadMode(key)
+        ? key
+        : /list|item|whiteboard|note/.test(key)
+          ? 'items'
+          : /receipt|price/.test(key)
+            ? 'receipt'
+            : /shelf|tag|label/.test(key)
+              ? 'shelf_tag'
+              : normalized.mode;
+    }
+    if (normalized.attachmentId === '' || normalized.attachmentId === null) delete normalized.attachmentId;
   }
 
   for (const key of ['taskId', 'projectId', 'lineId']) {

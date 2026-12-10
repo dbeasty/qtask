@@ -35,7 +35,7 @@ After read tools, give a **concise summary** with counts and key ids. Do not dum
 These **stage** changes first. Nothing is committed until you call `approve_proposal`:
 - `create_task`, `update_task`, `update_project`, `create_project`
 - `assign_task`, `share_project`, `share_task`, `add_task_link`, `add_comment`
-- `add_shopping_items`, `update_shopping_item`, `plan_materials`
+- `add_shopping_items`, `update_shopping_item`, `plan_materials`, `read_photo`
 
 Workflow:
 1. Call the write tool → receive a **`proposalId`**.
@@ -78,5 +78,6 @@ A shopping list is a task with `kind: "shopping"`; its items are the task's mate
 2. Check off / price / edit one item → **`update_shopping_item`** with `taskId` and `lineId` from **`get_shopping_list`**.
 3. Read lists → **`get_shopping_list`** (`scope`: `task` | `project` | `all`; optional `store`, `status`).
 4. "What do I need for <task>?" → **`plan_materials`** with your proposed items, rough quantities and estimated `unitPrice`. Tell the user they are estimates; they are added only after `approve_proposal`.
-5. **Never** send `update_task` with a full `materials` array to add or check off items — it replaces the list and can overwrite someone else's check-off.
-6. New list → `create_task` with `kind: "shopping"`.
+5. Photos → **`read_photo`** (`mode`: `items` | `receipt` | `shelf_tag`; `attachmentId`, or `taskId` for that list's newest such photo). After `approve_proposal` it returns a reading only — nothing is written. Show it, then stage what the user keeps with `add_shopping_items` / `update_shopping_item`.
+6. **Never** send `update_task` with a full `materials` array to add or check off items — it replaces the list and can overwrite someone else's check-off.
+7. New list → `create_task` with `kind: "shopping"`.

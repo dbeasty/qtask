@@ -237,10 +237,13 @@ export const config = {
 export function getHealthFeaturesPayload(): {
   feedback: boolean;
   feedbackImages: boolean;
+  photoVision: boolean;
 } {
   return {
     feedback: process.env.FEEDBACK_ENABLED !== 'false',
     feedbackImages: process.env.FEEDBACK_IMAGES_ENABLED !== 'false',
+    /** "Read this photo" (docs/Shopping_Plan.md §5.7); PHOTO_VISION_ENABLED=false hides it. */
+    photoVision: process.env.PHOTO_VISION_ENABLED !== 'false',
   };
 }
 

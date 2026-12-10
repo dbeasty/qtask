@@ -2,13 +2,22 @@ import { randomUUID } from 'node:crypto';
 import { config } from '../config/index.js';
 import { collection } from '../data/index.js';
 
-export type LlmCallType = 'agent' | 'generate' | 'embed' | 'feedback_vision';
+export type LlmCallType =
+  | 'agent'
+  | 'generate'
+  | 'embed'
+  | 'feedback_vision'
+  // Reading a task photo (docs/Shopping_Plan.md §5.7), one type per kind of read.
+  | 'photo_items'
+  | 'photo_receipt'
+  | 'photo_shelf_tag';
 export type LlmCallSource =
   | 'agent_loop'
   | 'project_summary'
   | 'embedding_job'
   | 'semantic_search'
-  | 'feedback_vision';
+  | 'feedback_vision'
+  | 'photo_vision';
 
 export interface OllamaTimingFields {
   total_duration?: number;
