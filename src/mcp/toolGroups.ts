@@ -7,6 +7,7 @@ export const MCP_READ_TOOLS = new Set([
   'list_projects',
   'get_project_tracking',
   'get_shopping_list',
+  'where_is',
 ]);
 
 export const MCP_WRITE_TOOLS = new Set([

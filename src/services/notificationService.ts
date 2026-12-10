@@ -9,7 +9,8 @@ export type NotificationType =
   | 'task_comment'
   | 'task_comment_reply'
   | 'feedback_rejected'
-  | 'feedback_reply';
+  | 'feedback_reply'
+  | 'shopping_items_added';
 
 export type NotificationPayload = {
   projectId?: string;
@@ -31,6 +32,11 @@ export type NotificationPayload = {
   message?: string;
   reason?: string;
   reply?: string;
+  /** shopping_items_added: who added, how many, the first few names, when last. */
+  actorUserId?: string;
+  itemCount?: number;
+  items?: string[];
+  lastAddedAt?: string;
 };
 
 export type SerializedNotification = {

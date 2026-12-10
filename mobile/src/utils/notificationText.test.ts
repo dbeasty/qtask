@@ -86,4 +86,14 @@ describe('describeNotification', () => {
     const n = makeNotification({ type: 'something_new' as AppNotification['type'], payload: {} });
     expect(describeNotification(n)).toBe('Notification');
   });
+
+  it('describes a batch of shopping items added to a shared list', () => {
+    const n = makeNotification({
+      type: 'shopping_items_added',
+      payload: { authorDisplayName: 'Alex', taskTitle: 'Groceries', itemCount: 3, items: ['Milk', 'Eggs', 'Bread'] },
+    });
+    expect(describeNotification(n)).toBe('Alex added 3 items to "Groceries"');
+    const one = makeNotification({ type: 'shopping_items_added', payload: { authorEmail: 'a@x.com', taskTitle: 'Groceries', itemCount: 1 } });
+    expect(describeNotification(one)).toBe('a@x.com added an item to "Groceries"');
+  });
 });

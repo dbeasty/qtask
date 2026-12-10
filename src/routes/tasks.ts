@@ -4,6 +4,7 @@ import { getUserId } from '../middleware/index.js';
 import { validateBody } from '../middleware/validate.js';
 import { getActivityForTask } from '../services/activityService.js';
 import { commentService } from '../services/commentService.js';
+import { groceryService } from '../services/groceryService.js';
 import { taskService } from '../services/taskService.js';
 import type { TaskLinkType } from '../types/task.js';
 import { taskAttachmentsRouter } from './attachments.js';
@@ -586,9 +587,9 @@ function materialPath(query: unknown): string[] {
 tasksRouter.post('/:id/materials', validateBody(createMaterialSchema), async (req, res, next) => {
   try {
     const userId = getUserId(req);
+    // Fields left out may be filled from what this user last gave the item (Phase 7).
     const result = await taskService.addMaterial(userId, String(req.params.id), materialPath(req.query), {
       quantity: 0,
-      unitPrice: 0,
       ...req.body,
     });
     if (!result) {
@@ -663,6 +664,88 @@ tasksRouter.post('/:id/shopping/finish-trip', validateBody(finishTripSchema), as
     next(error);
   }
 });
+
+/** Shopping mode's extras in one round trip: stores, suggestions, usual items (Phases 4 and 7). */
+tasksRouter.get('/:id/shopping/context', async (req, res, next) => {
+  try {
+    res.json(await groceryService.context(getUserId(req), String(req.params.id), materialPath(req.query)));
+  } catch (error) {
+    next(error);
+  }
+});
+
+const resolveStoreSchema = z.object({
+  name: z.string().trim().min(1, 'name is required').max(120),
+});
+
+/** The list's store by name, created on first use (executor or better). */
+tasksRouter.post('/:id/shopping/stores', validateBody(resolveStoreSchema), async (req, res, next) => {
+  try {
+    const result = await groceryService.resolveStore(getUserId(req), String(req.params.id), req.body.name);
+    res.status(result.created ? 201 : 200).json(result);
+  } catch (error) {
+    next(error);
+  }
+});
+
+const stapleSchema = z.object({
+  _id: z.string().max(64).optional(),
+  description: z.string().trim().min(1).max(500),
+  quantity: z.number().min(0).optional(),
+  unit: z.string().max(32).nullable().optional(),
+  category: z.string().max(64).nullable().optional(),
+  store: z.string().max(120).nullable().optional(),
+});
+
+tasksRouter.get('/:id/shopping/staples', async (req, res, next) => {
+  try {
+    res.json(await taskService.getShoppingStaples(getUserId(req), String(req.params.id)));
+  } catch (error) {
+    next(error);
+  }
+});
+
+/** Replaces the list's usual items (editor). */
+tasksRouter.put(
+  '/:id/shopping/staples',
+  validateBody(z.object({ staples: z.array(stapleSchema).max(200) })),
+  async (req, res, next) => {
+    try {
+      res.json(await taskService.setShoppingStaples(getUserId(req), String(req.params.id), req.body.staples));
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+/** Re-adds usual items (all, or `ids`); ones still needed on the list are skipped. */
+tasksRouter.post(
+  '/:id/shopping/staples/add',
+  validateBody(z.object({ ids: z.array(z.string().max(64)).max(200).optional() })),
+  async (req, res, next) => {
+    try {
+      res.json(
+        await groceryService.addStaples(getUserId(req), String(req.params.id), req.body.ids, materialPath(req.query))
+      );
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+/** Hides a "you usually buy …" suggestion until it is due again. */
+tasksRouter.post(
+  '/:id/shopping/suggestions/dismiss',
+  validateBody(z.object({ item: z.string().trim().min(1).max(500) })),
+  async (req, res, next) => {
+    try {
+      await groceryService.dismissSuggestion(getUserId(req), String(req.params.id), req.body.item);
+      res.status(204).send();
+    } catch (error) {
+      next(error);
+    }
+  }
+);
 
 const convertStepsSchema = z.object({
   items: z

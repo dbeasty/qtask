@@ -31,6 +31,14 @@
           "photosPermission": "QTask uses your photos so you can attach them to tasks.",
           "cameraPermission": "QTask uses the camera so you can photograph items, receipts and progress for your tasks."
         }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "QTask uses your location, only when you ask, to pick the store you are in and to save where a store is.",
+          "isAndroidBackgroundLocationEnabled": false,
+          "isIosBackgroundLocationEnabled": false
+        }
       ]
     ]
   }

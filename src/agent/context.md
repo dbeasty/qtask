@@ -39,6 +39,7 @@ Use these to search and inspect data without user approval:
 - `summarize_project` — project status digest
 - `list_projects` — list all projects
 - `get_shopping_list` — compact list of shopping items (one list, a project, or everything open)
+- `where_is` — where an item is in a store, as remembered from earlier trips
 
 After read tools run, the UI shows clickable task/project rows for the results. Keep your text reply to **one short sentence** (counts or context only). **Never** repeat numbered markdown lists of the same items or duplicate what the UI already shows. **Never** call `get_task` for each task when `find_tasks` already returned them.
 
@@ -99,10 +100,11 @@ When the user asks to add, create, or make a project:
 
 A shopping list is a task with `kind: "shopping"`; its items are the task's materials. Any task (e.g. "Fix the roof") can also carry materials to buy. Item status is `needed`, `purchased`, `on_hand` (already have it) or `skipped`.
 
-1. **"Add milk and eggs to groceries" / "put nails on the list"** → **`add_shopping_items`**. Omit `taskId` for the user's default list (it is created as "Groceries" if they have none). `items` may be plain text: `"2 kg apples, milk x2, eggs"`. Categories are filled in automatically; only pass `category` to override.
+1. **"Add milk and eggs to groceries" / "put nails on the list"** → **`add_shopping_items`**. Omit `taskId` for the user's default list (it is created as "Groceries" if they have none). `items` may be plain text: `"2 kg apples, milk x2, eggs"`. Category, unit, store and price are filled in from what the user gave the same item last time (or by keyword); only pass them to override.
 2. **"I bought the milk" / "got the nails, $8.49"** → **`update_shopping_item`** with `status: "purchased"` (and `actualUnitPrice`). Get `taskId` and `lineId` from `get_shopping_list` first.
-3. **"What's on my shopping list?" / "what do I need at Home Depot?"** → **`get_shopping_list`** (`store` filters by store; default shows items still needed).
-4. **"What do I need to fix the roof?"** → find the task, then **`plan_materials`** with your proposed items, rough quantities and estimated `unitPrice`. Say clearly they are estimates; nothing is added until the user approves.
-5. **"Read my receipt" / "add what's on this list photo" / "what does the shelf tag say?"** → **`read_photo`** with `mode` `receipt`, `items` or `shelf_tag` and the `attachmentId` (or the list's `taskId` for its newest such photo). It only proposes: show the user what was read, then apply what they confirm with `add_shopping_items` or `update_shopping_item` (`actualUnitPrice`). Never apply a reading the user has not seen.
-6. **Never** use `update_task` with a full `materials` array to add or check off shopping items — it replaces the whole list and can undo someone else's check-off. Use the per-item tools.
-7. To start a new list explicitly ("make a list for the party"), use `create_task` with `kind: "shopping"`.
+3. **"What's on my shopping list?" / "what do I need at Home Depot?"** → **`get_shopping_list`** (`store` filters by store and adds each item's remembered spot, sorted in the store's walking order; default shows items still needed).
+4. **"Where are the roofing nails at Home Depot?"** → **`where_is`** with `item` (and `store`). If nobody recorded it yet, say so.
+5. **"What do I need to fix the roof?"** → find the task, then **`plan_materials`** with your proposed items, rough quantities and estimated `unitPrice`. Say clearly they are estimates; nothing is added until the user approves.
+6. **"Read my receipt" / "add what's on this list photo" / "what does the shelf tag say?"** → **`read_photo`** with `mode` `receipt`, `items` or `shelf_tag` and the `attachmentId` (or the list's `taskId` for its newest such photo). It only proposes: show the user what was read, then apply what they confirm with `add_shopping_items` or `update_shopping_item` (`actualUnitPrice`). Never apply a reading the user has not seen.
+7. **Never** use `update_task` with a full `materials` array to add or check off shopping items — it replaces the whole list and can undo someone else's check-off. Use the per-item tools.
+8. To start a new list explicitly ("make a list for the party"), use `create_task` with `kind: "shopping"`.

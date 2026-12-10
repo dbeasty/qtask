@@ -31,6 +31,10 @@ function notificationLabel(notification: AppNotification): string {
       return `${author} commented on "${taskTitle}"`;
     case 'task_comment_reply':
       return `${author} replied on "${taskTitle}"`;
+    case 'shopping_items_added': {
+      const count = notification.payload.itemCount ?? notification.payload.items?.length ?? 1;
+      return `${author} added ${count === 1 ? 'an item' : `${count} items`} to ${taskTitle}`;
+    }
     case 'feedback_rejected':
       return notification.payload.reason ?? 'Your feedback screenshot was not accepted.';
     case 'feedback_reply':
@@ -41,7 +45,11 @@ function notificationLabel(notification: AppNotification): string {
 }
 
 function isTaskNotification(notification: AppNotification): boolean {
-  return notification.type === 'task_comment' || notification.type === 'task_comment_reply';
+  return (
+    notification.type === 'task_comment' ||
+    notification.type === 'task_comment_reply' ||
+    notification.type === 'shopping_items_added'
+  );
 }
 
 export function NotificationBell({ onInvitesChanged, onOpenTask }: NotificationBellProps) {

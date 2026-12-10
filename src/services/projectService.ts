@@ -67,6 +67,7 @@ import {
 } from '../utils/projectTracking.js';
 import { taskService } from './taskService.js';
 import { deleteAttachmentsForTasks } from './attachmentCascade.js';
+import { deleteStoresForProjects } from './storeCascade.js';
 import { createLlmCallTracker, type OllamaTimingFields } from './llmMetrics.js';
 import type { StagingContext } from '../types/staging.js';
 
@@ -823,6 +824,7 @@ export class ProjectService {
     }
     const deletedTaskCount = taskIdsToDelete.length;
     await conversationDocs().deleteMany({ projectId });
+    await deleteStoresForProjects([projectId]);
 
     await projectDocs().deleteOne({ _id: projectId, userId });
 

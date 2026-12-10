@@ -1,6 +1,6 @@
 # QTask Shopping — Design & Implementation Plan
 
-Status: **Phases 0, 1, 2, 5 and 6a (agent & MCP tools, non-vision) implemented** (see §7); the rest is in progress. Written 2026-12-09 against `feat/kdb-0.9.9` (after v0.1.62).
+Status: **Phases 0–7 implemented** (6a agent & MCP tools incl. `where_is`, 6b vision; see §7); Phase 8 is still to come. Written 2026-12-09 against `feat/kdb-0.9.9` (after v0.1.62).
 
 Rev 2 (same day): added **photos / camera** for all tasks (§3.5, §5.5, §5.7) and **stores & in-store location** (§3.6, §5.6); phases renumbered.
 
@@ -297,6 +297,17 @@ Status: **implemented.** "🛒 New shopping list" on the Tasks page; `ShoppingMo
 - Walking-order learning from trip check-off order; manual drag ordering.
 - Opt-in on-device "which store am I in" matching (`expo-location`, foreground only).
 
+**Status: implemented** (branch `claude/musing-swanson-dab028`). What landed:
+- Collections `stores` (project-scoped, or the owner's when the list has no project; `nameKey` unique per project, `geo`, `categoryOrder` + `categoryOrderManual`, last 10 `recentTrips`, `tripCount`, `notes`) and `storeLocations` (`storeId` + `itemKey`, `aisle`, `section`, `bay`, `note`, `photoId` → a `location` attachment). Registered on Mongo, KDB and memory; replicated in `src/sync/policy.ts` (scope `p:projectId`, else `u:owner`); hub write checks in `src/sync/hub.ts`. Deleting a project deletes its stores and their locations.
+- Material lines keep the free-text `store`; a Store is matched by name, case-insensitively, within the list's projects and created on first use (`POST /api/tasks/:id/shopping/stores`).
+- Routes: `GET|POST /api/projects/:id/stores`; `GET /api/stores`; `GET|PATCH|DELETE /api/stores/:id`; `PUT|DELETE /api/stores/:id/here` ("I'm here now"); `GET /api/stores/:id/locations`, `GET …/locations/lookup?item=`, `PUT|DELETE …/locations`; `GET /api/tasks/:id/shopping/context` (stores, rights, suggestions, usual items). Viewer reads; executor names a store, sets its position and records spots; editor renames, deletes and sorts.
+- Walking order is learned at **Finish trip** from the trip's check-off order (average relative position of each category over the last 10 trips) unless set by hand; `categoryOrder: null` goes back to learning. Pure logic in `src/utils/walkingOrder.ts`.
+- Web shopping mode: store picker with saved stores and "+ New store…", per-item 📍 spot, "Where was it?" after check-off (aisle / section / bay + shelf photo), a "Find" group for items with no spot (only once the store has some spots), walking-order editor (drag or ↑/↓, "Use learned order"), "I'm here now".
+- Mobile shopping mode: the same picker, spots, "Find" group and "Where was it?" modal; "Pick store by location" (off by default) asks for foreground location and matches saved store positions **on the phone** (`nearestStore`, 250 m widened by the fix's accuracy); the position is sent only on "I'm here now". No walking-order editor on mobile (learned order only).
+- Shared helpers in `shared/src/stores.ts` (`groupForStore`, `formatLocation`, `nearestStore`, …).
+- Tests: `tests/shopping-stores.test.ts`, `tests/shopping-learning.test.ts`, `tests/sync-hub-authz.test.ts` (Mongo and KDB), `shared/src/stores.test.ts`, `mobile/src/shopping/storeView.test.ts`.
+- Not done: the mobile "Where was it?" has no shelf photo link (mobile photos upload through an offline outbox, so there is no attachment id to save yet); spots are saved online only (no outbox); the project / global Shopping views do not use walking order yet.
+
 ### Phase 5 — Project shopping
 Status: **implemented, except photos and store locations / walking order** (those need Phases 3 and 4). `GET /api/projects/:id/shopping` (accessible subtree, merged by description + unit, needed-by = earliest due date of the tasks still needing it, sources with task / subtask path / line id and the viewer's check/edit rights); project **🛒 Shopping** tab, where ticking a merged row patches each source line; estimate / spent / to-buy in `ExpenseTree` and the project tracking summary (`materialsEstimate` is computed per tree, not stored); 🛒 *n* "materials pending" badge on task and subtask rows (warn only, per open question 2). Global **Shopping** view + `GET /api/shopping?store=…`: needed lines everywhere, by store then category; a store filter keeps lines with no store.
 - Aggregation service `GET /api/projects/:id/shopping` (subtree, merge, needed-by) and the project **Shopping** tab, with photos and store locations.
@@ -324,7 +335,9 @@ Status: **implemented, except photos and store locations / walking order** (thos
 - Agent / MCP: `read_photo({ mode, attachmentId? , taskId? })` (no `attachmentId` = the task's newest photo of a fitting role) is in `WRITE_TOOLS` / `MCP_WRITE_TOOLS`: running the model on a private photo needs approval, and its result is only a reading — applying goes through `add_shopping_items` / `update_shopping_item`, approved again.
 - Tests: `tests/photo-vision.test.ts` (stubbed model; Mongo and KDB), `shared/src/photoVision.test.ts`.
 
-**Still to come in Phase 6:** `where_is` (needs Phase 4 store locations), store-location output in `get_shopping_list`, and wiring a shelf tag's aisle / bay into Phase 4 store locations. Barcode scanning stays optional / later.
+**Phase 4 follow-up (done):** `where_is({ item, store? })` (read tool, agent and MCP) answers from remembered spots, exact item first then a partial match, and lists the stores it knows; `get_shopping_list({ store })` adds each line's `location` and sorts by that store's walking order.
+
+**Still to come in Phase 6:** wiring a shelf tag's aisle / bay into Phase 4 store locations. Barcode scanning stays optional / later.
 
 ### Phase 7 — Smarter groceries
 - **Staples**: per-list "usual items" one tap to re-add.
@@ -332,6 +345,13 @@ Status: **implemented, except photos and store locations / walking order** (thos
 - Remember last price / store / category per item description per user.
 - Notifications on shared lists ("Alex added 3 items", "Alex added a photo") via existing `notificationService`.
 - Optional barcode scan (`expo-camera`) to recognise repeat items.
+
+**Status: implemented, except barcode scan and photo notifications** (branch `claude/musing-swanson-dab028`). What landed:
+- **Usual items** stored on the list task (`staples`, hidden from task JSON): `GET|PUT /api/tasks/:id/shopping/staples` (editor writes), `POST …/staples/add` (all or chosen ids; skips items already needed). Web: collapsible "Usual items" with Add all / Add selected / Save list as usual items; mobile: the same, tap to add one.
+- **Suggestions** (`src/utils/shoppingCadence.ts`) from the list's `shopping_trip` history: needs 3+ purchases on different days, median interval, due at 0.9× the interval, dropped after 3× (stale). "Not now" (`POST …/suggestions/dismiss`) holds until the next interval has passed. Shown to editors only.
+- **Item memory** (`itemMemories`, per user and item key, local-only, not replicated): last unit, price, store, category, last bought. Filled in on add (quick add, agent tools, per-item `POST /materials`) for fields the caller left out, and learned from adds, edits and finished trips. Shopping lists now also categorise new lines with the keyword categoriser on the REST route.
+- **Notifications** `shopping_items_added` on shared `kind: 'shopping'` lists: project owner, collaborators and the list owner, never the actor; a burst within 10 minutes is one notification ("Sam added 3 items to Groceries"). Web bell and mobile notification text render it.
+- Tests: `tests/shopping-groceries.test.ts`, `tests/shopping-learning.test.ts` (Mongo and KDB).
 
 ### Phase 8 — Offline concurrent shopping & photo sync
 - **8a, done:** element-level keyed-array merge (`src/sync/keyed.ts`, wired into `merge.ts` / `engine.ts`) for task `materials` and `steps`, tests in `tests/sync-keyed-arrays.test.ts` (two devices + hub: different items, same item, different fields of one item, add vs add, delete vs edit, reorder vs append, steps, rollups recomputed, idempotent re-apply, pre-8a peers and persisted meta, randomized convergence). The engine is transport-agnostic, so this holds over HTTP, LAN and BLE alike. Open: subtask-nested lists stay atomic; executor check-offs through the hub need an element-aware authorizer rule (`src/sync/hub.ts`).

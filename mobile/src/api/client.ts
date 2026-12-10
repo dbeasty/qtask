@@ -9,6 +9,11 @@ import type {
   Project,
   ProjectInvite,
   SearchResults,
+  ShoppingContext,
+  ShoppingStaple,
+  Store,
+  StoreLocation,
+  StoreLocationInput,
   Task,
   UpdateTaskInput,
 } from '@qtask/shared';
@@ -271,6 +276,61 @@ export async function deleteMaterial(
  * Finishes a shopping trip (records it in history, clears bought/skipped lines). Added by
  * the web shopping work; older servers answer 404, which callers treat as "not supported".
  */
-export async function finishShoppingTrip(taskId: string, body: { store?: string } = {}): Promise<{ task: Task }> {
+export async function finishShoppingTrip(
+  taskId: string,
+  body: { store?: string } = {}
+): Promise<{ task: Task; store?: Store | null }> {
   return request(`/api/tasks/${taskId}/shopping/finish-trip`, { method: 'POST', body });
+}
+
+// ---- Shopping: stores, in-store locations, staples, suggestions (Shopping_Plan.md phases 4 + 7) ----
+
+/** Stores, suggestions and staples for one list; older servers answer 404. */
+export async function getShoppingContext(taskId: string, path?: readonly string[]): Promise<ShoppingContext> {
+  return request(`/api/tasks/${taskId}/shopping/context${materialPathQuery(path)}`);
+}
+
+/** Finds the store by name in the list's projects, creating it on first use. */
+export async function resolveShoppingStore(taskId: string, name: string): Promise<{ store: Store; created: boolean }> {
+  return request(`/api/tasks/${taskId}/shopping/stores`, { method: 'POST', body: { name } });
+}
+
+/** "I'm here now": the only time the phone's position leaves the device. Null clears it. */
+export async function setStoreHere(
+  storeId: string,
+  position: { lat: number; lng: number; accuracy?: number } | null
+): Promise<{ store: Store }> {
+  return position
+    ? request(`/api/stores/${storeId}/here`, { method: 'PUT', body: position })
+    : request(`/api/stores/${storeId}/here`, { method: 'DELETE' });
+}
+
+export async function getStoreLocations(storeId: string): Promise<{ locations: StoreLocation[] }> {
+  return request(`/api/stores/${storeId}/locations`);
+}
+
+export async function saveStoreLocation(storeId: string, body: StoreLocationInput): Promise<{ location: StoreLocation }> {
+  return request(`/api/stores/${storeId}/locations`, { method: 'PUT', body, timeoutMs: SHOPPING_TIMEOUT_MS });
+}
+
+export async function addShoppingStaples(
+  taskId: string,
+  ids?: string[],
+  path?: readonly string[]
+): Promise<{ task: Task; added: string[]; skipped: string[] }> {
+  return request(`/api/tasks/${taskId}/shopping/staples/add${materialPathQuery(path)}`, {
+    method: 'POST',
+    body: ids ? { ids } : {},
+  });
+}
+
+export async function setShoppingStaples(
+  taskId: string,
+  staples: Array<Omit<ShoppingStaple, '_id' | 'quantity'> & { _id?: string; quantity?: number }>
+): Promise<{ staples: ShoppingStaple[] }> {
+  return request(`/api/tasks/${taskId}/shopping/staples`, { method: 'PUT', body: { staples } });
+}
+
+export async function dismissShoppingSuggestion(taskId: string, item: string): Promise<void> {
+  await request(`/api/tasks/${taskId}/shopping/suggestions/dismiss`, { method: 'POST', body: { item } });
 }

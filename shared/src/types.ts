@@ -481,7 +481,8 @@ export type NotificationType =
   | 'task_comment'
   | 'task_comment_reply'
   | 'feedback_rejected'
-  | 'feedback_reply';
+  | 'feedback_reply'
+  | 'shopping_items_added';
 
 export interface AppNotification {
   _id: string;
@@ -506,6 +507,11 @@ export interface AppNotification {
     message?: string;
     reason?: string;
     reply?: string;
+    /** shopping_items_added: who added, how many (a burst is one notification), first few names. */
+    actorUserId?: string;
+    itemCount?: number;
+    items?: string[];
+    lastAddedAt?: string;
   };
   read: boolean;
   createdAt: string;

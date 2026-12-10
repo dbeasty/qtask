@@ -17,6 +17,7 @@ import type { SyncDataStore } from './tracker.js';
 import type { SyncAuthorizer, WireDoc } from './types.js';
 import { roleAtLeast, type ProjectRole } from '../types/project.js';
 import { canAddPhoto, canChangePhoto, isPhotoRole } from '../types/attachment.js';
+import { canManageStores, canUseStores, EXECUTOR_STORE_FIELDS } from '../types/store.js';
 import type { Doc } from '../data/types.js';
 
 /** What an `executor` may change on a task: report progress, not edit content. */
@@ -184,6 +185,23 @@ export class HubAuthorizer implements SyncAuthorizer {
         const photo = { createdBy: String(existing.createdBy ?? '') };
         const changedRole = changed.includes('role') && isPhotoRole(nextRole) ? nextRole : undefined;
         return canChangePhoto(role, photo, uid, changedRole) ? null : `role ${role} cannot change this photo`;
+      }
+      case 'stores': {
+        // Executors name a store on first use and set "I'm here now"; editors manage stores.
+        if (canManageStores(role)) {
+          if (!existing && authorId !== uid) return 'new stores must be created by the pushing user';
+          return null;
+        }
+        if (!canUseStores(role)) return `role ${role} cannot change stores`;
+        if (isDelete) return `role ${role} cannot delete stores`;
+        if (!existing) return authorId === uid ? null : 'new stores must be created by the pushing user';
+        const outside = changed.filter((name) => !EXECUTOR_STORE_FIELDS.has(name));
+        return outside.length ? `executors may not change ${outside.join(', ')}` : null;
+      }
+      case 'storeLocations': {
+        if (!canUseStores(role)) return `role ${role} cannot record store locations`;
+        if (!existing && authorId !== uid) return 'new locations must be recorded by the pushing user';
+        return null;
       }
       default:
         return null;

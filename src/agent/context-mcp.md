@@ -26,7 +26,7 @@ The MCP session may have an **active project** (see `set_active_project` or the 
 ## Read tools (immediate)
 
 These run immediately without a separate approval step:
-- `find_tasks`, `get_task`, `get_workload`, `get_project`, `summarize_project`, `list_projects`, `get_project_tracking`, `get_shopping_list`
+- `find_tasks`, `get_task`, `get_workload`, `get_project`, `summarize_project`, `list_projects`, `get_project_tracking`, `get_shopping_list`, `where_is`
 
 After read tools, give a **concise summary** with counts and key ids. Do not dump huge duplicate lists unless the user asked for full detail.
 
@@ -74,9 +74,10 @@ Use **`list_pending_proposals`** if you need to see all pending items.
 
 A shopping list is a task with `kind: "shopping"`; its items are the task's materials (status `needed`, `purchased`, `on_hand`, `skipped`). Any task can also carry materials to buy.
 
-1. Add items → **`add_shopping_items`**. Without `taskId` it uses the user's default list (most recent open shopping list; "Groceries" is created in the active project if there is none). `items` may be free text (`"2 kg apples, milk x2, eggs"`) or objects. Categories are filled in automatically; pass `category` only to override.
+1. Add items → **`add_shopping_items`**. Without `taskId` it uses the user's default list (most recent open shopping list; "Groceries" is created in the active project if there is none). `items` may be free text (`"2 kg apples, milk x2, eggs"`) or objects. Category, unit, store and price are prefilled from the user's last use of the same item (or a keyword category); pass them only to override.
 2. Check off / price / edit one item → **`update_shopping_item`** with `taskId` and `lineId` from **`get_shopping_list`**.
-3. Read lists → **`get_shopping_list`** (`scope`: `task` | `project` | `all`; optional `store`, `status`).
+3. Read lists → **`get_shopping_list`** (`scope`: `task` | `project` | `all`; optional `store` — adds each item's remembered spot in that store, in walking order — and `status`).
+3b. "Where is X at Y?" → **`where_is`** (`item`, optional `store`).
 4. "What do I need for <task>?" → **`plan_materials`** with your proposed items, rough quantities and estimated `unitPrice`. Tell the user they are estimates; they are added only after `approve_proposal`.
 5. Photos → **`read_photo`** (`mode`: `items` | `receipt` | `shelf_tag`; `attachmentId`, or `taskId` for that list's newest such photo). After `approve_proposal` it returns a reading only — nothing is written. Show it, then stage what the user keeps with `add_shopping_items` / `update_shopping_item`.
 6. **Never** send `update_task` with a full `materials` array to add or check off items — it replaces the list and can overwrite someone else's check-off.

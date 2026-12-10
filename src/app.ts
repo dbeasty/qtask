@@ -13,6 +13,7 @@ import { agentRouter } from './routes/agent.js';
 import { authRouter } from './routes/auth.js';
 import { searchRouter } from './routes/search.js';
 import { shoppingRouter } from './routes/shopping.js';
+import { storesRouter } from './routes/stores.js';
 import { invitesRouter, invitePreviewHandler } from './routes/invites.js';
 import { notificationsRouter } from './routes/notifications.js';
 import { feedbackRouter } from './routes/feedback.js';
@@ -168,6 +169,7 @@ export async function createApp(options?: { connect?: boolean; startWorker?: boo
   app.use('/api/projects', requireAuth, projectsRouter);
   app.use('/api/search', requireAuth, searchRouter);
   app.use('/api/shopping', requireAuth, shoppingRouter);
+  app.use('/api/stores', requireAuth, storesRouter);
 
   // Online-only surface. A device with no account and no network has no use for OAuth,
   // invites, notifications, feedback e-mail, MCP keys or the AI agent, so in local mode

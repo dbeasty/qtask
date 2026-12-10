@@ -11,6 +11,11 @@ export function describeNotification(n: AppNotification): string {
     case 'task_comment':
     case 'task_comment_reply':
       return `${n.payload.authorDisplayName ?? n.payload.authorEmail} commented on "${n.payload.taskTitle}"`;
+    case 'shopping_items_added': {
+      const count = n.payload.itemCount ?? n.payload.items?.length ?? 1;
+      const who = n.payload.authorDisplayName ?? n.payload.authorEmail ?? 'Someone';
+      return `${who} added ${count === 1 ? 'an item' : `${count} items`} to "${n.payload.taskTitle}"`;
+    }
     case 'feedback_rejected':
       return n.payload.reason ?? 'Your feedback was not accepted';
     case 'feedback_reply':

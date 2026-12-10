@@ -4611,6 +4611,189 @@ button.expense-tree-meta:hover {
   color: var(--color-text-muted);
 }
 
+.shopping-item-location {
+  display: block;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+
+.shopping-group-hint {
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 400;
+}
+
+.shopping-group-find .shopping-group-title {
+  color: var(--color-warning-text, var(--color-text-muted));
+}
+
+.shopping-where-form {
+  border-left: 3px solid var(--color-border-strong);
+  margin-left: 3.25rem;
+  padding-left: 0.75rem;
+}
+
+.shopping-where-title {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.shopping-new-store {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.shopping-new-store input {
+  flex: 1;
+  min-width: 12rem;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 8px;
+  background: var(--color-bg-input);
+  color: var(--color-text);
+  font: inherit;
+}
+
+.shopping-store-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  font-size: 0.9rem;
+}
+
+.shopping-store-name {
+  flex: 1;
+  min-width: 10rem;
+}
+
+.shopping-walk-editor,
+.shopping-suggestions,
+.shopping-staples {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-bg-surface-2);
+}
+
+.shopping-walk-editor p,
+.shopping-staples p {
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.shopping-walk-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.shopping-walk-list li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.35rem 0.5rem;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: var(--color-bg-surface);
+  cursor: grab;
+}
+
+.shopping-walk-list li.dragging {
+  opacity: 0.5;
+}
+
+.shopping-walk-handle {
+  color: var(--color-text-muted);
+}
+
+.shopping-walk-name {
+  flex: 1;
+}
+
+.shopping-walk-list button,
+.shopping-staple-remove {
+  width: 1.9rem;
+  height: 1.9rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 6px;
+  background: var(--color-bg-surface-2);
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+.shopping-walk-list button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.shopping-walk-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.shopping-suggestions .shopping-group-title {
+  margin: 0;
+}
+
+.shopping-suggestions ul,
+.shopping-staples ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.shopping-suggestions li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.shopping-suggestion-text {
+  flex: 1;
+  min-width: 12rem;
+  display: flex;
+  flex-direction: column;
+}
+
+.shopping-staples-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.shopping-staples li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.shopping-staples label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
 .shopping-item-price {
   font-variant-numeric: tabular-nums;
   color: var(--color-text-secondary);

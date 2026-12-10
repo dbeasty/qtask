@@ -16,6 +16,7 @@
     "expo-image-manipulator": "~57.0.23",
     "expo-image-picker": "~57.0.22",
     "expo-linking": "~57.0.6",
+    "expo-location": "~57.0.24",
     "expo-secure-store": "~57.0.1",
     "expo-status-bar": "~57.0.1",
     "expo-web-browser": "~57.0.2",
