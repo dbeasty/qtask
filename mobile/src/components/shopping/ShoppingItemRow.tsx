@@ -9,13 +9,15 @@ const STATUS_MARK: Record<string, string> = { purchased: '✓', on_hand: '⌂', 
 interface Props {
   item: ShoppingLine;
   showStore: boolean;
+  /** Remembered spot at the chosen store: "Aisle 24 · Roofing · bay B4". */
+  location?: string;
   /** Tap: check off (or back to needed). */
   onPress: () => void;
   /** Long-press or swipe: on hand / skipped / price / edit / delete. */
   onMenu: () => void;
 }
 
-export function ShoppingItemRow({ item, showStore, onPress, onMenu }: Props) {
+export function ShoppingItemRow({ item, showStore, location, onPress, onMenu }: Props) {
   const { line } = item;
   const status = line.status ?? 'needed';
   const done = status !== 'needed';
@@ -44,6 +46,7 @@ export function ShoppingItemRow({ item, showStore, onPress, onMenu }: Props) {
   const qty = formatQuantity(line);
   const price = line.actualUnitPrice ?? (line.unitPrice > 0 ? line.unitPrice : undefined);
   const meta = [
+    location ? `📍 ${location}` : undefined,
     showStore ? line.store : undefined,
     item.owner,
     line.note,

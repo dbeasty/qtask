@@ -1,17 +1,36 @@
-import { parseShoppingList, shoppingTotals, type ItemStatus, type Task } from '@qtask/shared';
+import {
+  itemKeyOf,
+  parseShoppingList,
+  sameStoreName,
+  shoppingTotals,
+  type CadenceSuggestion,
+  type ItemStatus,
+  type StoreLocationInput,
+  type Task,
+} from '@qtask/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import React, { useLayoutEffect, useMemo, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   SectionList,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
-import { ApiError, finishShoppingTrip, getTask } from '../api/client';
+import {
+  addShoppingStaples,
+  ApiError,
+  dismissShoppingSuggestion,
+  finishShoppingTrip,
+  getTask,
+  setShoppingStaples,
+} from '../api/client';
+import { ShoppingExtras } from '../components/shopping/ShoppingExtras';
+import { WhereWasItModal } from '../components/shopping/WhereWasItModal';
 import { ShoppingEditModal, type ShoppingEditValues } from '../components/shopping/ShoppingEditModal';
 import { ShoppingItemActions } from '../components/shopping/ShoppingItemActions';
 import { ShoppingItemRow } from '../components/shopping/ShoppingItemRow';
@@ -22,16 +41,31 @@ import { flushShoppingOutbox, shoppingOutbox, useOutboxSnapshot, useShoppingActi
 import {
   applyPendingOps,
   editPatch,
-  filterByStore,
   flattenTaskLines,
   formatMoney,
-  groupLines,
   storesOf,
   type GroupBy,
   type ShoppingLine,
 } from '../shopping/shoppingView';
+import {
+  linesForStore,
+  locationText,
+  sectionsForStore,
+  shouldAskWhere,
+  staplesToAdd,
+  storeChoices,
+} from '../shopping/storeView';
+import { useShoppingStores } from '../shopping/useShoppingStores';
 
-type Section = { key: string; title: string; data: ShoppingLine[]; collapsible?: boolean; collapsed?: boolean };
+type Section = {
+  key: string;
+  title: string;
+  data: ShoppingLine[];
+  collapsible?: boolean;
+  collapsed?: boolean;
+  /** The "Find" group: no remembered spot at this store. */
+  find?: boolean;
+};
 
 export function ShoppingModeScreen({ route, navigation }: any) {
   const { taskId } = route.params as { taskId: string };
@@ -54,6 +88,9 @@ export function ShoppingModeScreen({ route, navigation }: any) {
   const [priceFor, setPriceFor] = useState<{ item: ShoppingLine; checkOff: boolean } | null>(null);
   const [editing, setEditing] = useState<ShoppingLine | null>(null);
   const [finishSupported, setFinishSupported] = useState(true);
+  const [whereFor, setWhereFor] = useState<ShoppingLine | null>(null);
+  const [extrasBusy, setExtrasBusy] = useState(false);
+  const shopping = useShoppingStores(taskId, storeFilter);
 
   useLayoutEffect(() => {
     navigation.setOptions({
@@ -74,17 +111,52 @@ export function ShoppingModeScreen({ route, navigation }: any) {
     () => (task ? applyPendingOps(flattenTaskLines(task), outbox.ops, taskId) : []),
     [task, outbox.ops, taskId]
   );
-  const stores = useMemo(() => storesOf(allLines), [allLines]);
-  const activeStore = storeFilter && stores.includes(storeFilter) ? storeFilter : null;
-  const visible = useMemo(() => filterByStore(allLines, activeStore), [allLines, activeStore]);
-  const grouped = useMemo(() => groupLines(visible, groupBy), [visible, groupBy]);
+  const stores = useMemo(() => storeChoices(storesOf(allLines), shopping.stores), [allLines, shopping.stores]);
+  const activeStore = (storeFilter && stores.find((s) => sameStoreName(s, storeFilter))) || null;
+  const savedStore = shopping.activeStore;
+  const { locations } = shopping;
+  const canUseStores = !!shopping.context?.canUseStores && photoAccess.canUpdateStatus;
+  const visible = useMemo(() => linesForStore(allLines, activeStore), [allLines, activeStore]);
+  const grouped = useMemo(
+    () => sectionsForStore(visible, groupBy, savedStore, locations),
+    [visible, groupBy, savedStore, locations]
+  );
+
+  // Opt-in, on the phone only: pick the saved store the phone is at when shopping mode opens.
+  const autoMatched = useRef(false);
+  useEffect(() => {
+    if (autoMatched.current || !shopping.matchByLocation || storeFilter || shopping.stores.length === 0) return;
+    autoMatched.current = true;
+    shopping
+      .detectStore()
+      .then((store) => {
+        if (store) setStoreFilter(store.name);
+      })
+      .catch(() => undefined);
+  }, [shopping, storeFilter]);
+
+  const neededKeys = useMemo(
+    () => new Set(allLines.filter((l) => (l.line.status ?? 'needed') === 'needed').map((l) => itemKeyOf(l.line.description))),
+    [allLines]
+  );
+  const suggestions = useMemo(
+    () => (shopping.context?.suggestions ?? []).filter((s) => !neededKeys.has(s.itemKey)),
+    [shopping.context, neededKeys]
+  );
+  const allStaples = shopping.context?.staples ?? [];
+  const missingStaples = useMemo(() => staplesToAdd(allStaples, allLines), [allStaples, allLines]);
   const totals = useMemo(() => shoppingTotals(visible.map((l) => l.line)), [visible]);
 
   const pendingForTask = outbox.ops.filter((o) => o.taskId === taskId).length;
   const failuresForTask = outbox.failures.filter((f) => f.op.taskId === taskId);
 
   const sections: Section[] = [
-    ...grouped.needed.map((s) => ({ key: `n:${s.title}`, title: s.title, data: s.data })),
+    ...grouped.needed.map((s) => ({
+      key: `n:${s.title}`,
+      title: s.find && activeStore ? `${s.title} · no spot at ${activeStore}` : s.title,
+      data: s.data,
+      find: s.find,
+    })),
     ...(grouped.inCart.length
       ? [{ key: 'cart', title: `In cart (${grouped.inCart.length})`, data: showCart ? grouped.inCart : [], collapsible: true, collapsed: !showCart }]
       : []),
@@ -105,6 +177,21 @@ export function ShoppingModeScreen({ route, navigation }: any) {
     );
   };
 
+  /** After a check-off: one optional "Where was it?" when this store has no spot for it yet. */
+  const maybeAskWhere = (item: ShoppingLine) => {
+    if (
+      shouldAskWhere({
+        enabled: shopping.askWhere,
+        storeId: activeStore,
+        canRecord: canUseStores,
+        locations,
+        description: item.line.description,
+      })
+    ) {
+      setWhereFor(item);
+    }
+  };
+
   const onTap = (item: ShoppingLine) => {
     const status = item.line.status ?? 'needed';
     if (status !== 'needed') {
@@ -113,7 +200,77 @@ export function ShoppingModeScreen({ route, navigation }: any) {
       setPriceFor({ item, checkOff: true });
     } else {
       setStatus(item, 'purchased');
+      maybeAskWhere(item);
     }
+  };
+
+  const saveWhere = async (input: StoreLocationInput) => {
+    if (!activeStore) return;
+    setExtrasBusy(true);
+    try {
+      await shopping.saveLocation(activeStore, input);
+      setWhereFor(null);
+    } catch (err) {
+      Alert.alert('Could not save the spot', (err as Error).message);
+    } finally {
+      setExtrasBusy(false);
+    }
+  };
+
+  const runExtra = async (label: string, work: () => Promise<unknown>) => {
+    setExtrasBusy(true);
+    try {
+      await work();
+    } catch (err) {
+      Alert.alert(label, (err as Error).message);
+    } finally {
+      setExtrasBusy(false);
+    }
+  };
+
+  const addSuggestion = (s: CadenceSuggestion) => {
+    void actions.add({
+      description: s.description,
+      quantity: s.quantity || 1,
+      ...(s.unit ? { unit: s.unit } : {}),
+      ...(s.category ? { category: s.category } : {}),
+      ...((activeStore ?? s.store) ? { store: activeStore ?? s.store } : {}),
+    });
+  };
+
+  const addStaples = (ids?: string[]) =>
+    void runExtra('Could not add usual items', async () => {
+      const result = await addShoppingStaples(taskId, ids);
+      queryClient.setQueryData<Task>(['task', taskId], result.task);
+    });
+
+  const saveAsStaples = () =>
+    void runExtra('Could not save usual items', async () => {
+      const needed = allLines.filter((l) => (l.line.status ?? 'needed') === 'needed');
+      await setShoppingStaples(
+        taskId,
+        needed.map((l) => ({
+          description: l.line.description,
+          quantity: l.line.quantity,
+          ...(l.line.unit ? { unit: l.line.unit } : {}),
+          ...(l.line.category ? { category: l.line.category } : {}),
+          ...(l.line.store ? { store: l.line.store } : {}),
+        }))
+      );
+      await shopping.refreshContext();
+    });
+
+  const imHere = () => {
+    if (!activeStore) return;
+    void runExtra('Could not save the store position', async () => {
+      const ok = await shopping.markHere(activeStore);
+      Alert.alert(
+        ok ? 'Saved' : 'Location not allowed',
+        ok
+          ? `${activeStore} will be picked when you open shopping mode here (if "Pick store by location" is on).`
+          : 'Allow location access in Settings to save where this store is.'
+      );
+    });
   };
 
   const submitQuickAdd = () => {
@@ -177,6 +334,8 @@ export function ShoppingModeScreen({ route, navigation }: any) {
       void queryClient.invalidateQueries({ queryKey: ['task', taskId] });
       void queryClient.invalidateQueries({ queryKey: ['tasks'] });
       void queryClient.invalidateQueries({ queryKey: ['projects'] });
+      // The trip taught the store's walking order and the cadence suggestions.
+      void shopping.refreshContext();
       setShowCart(false);
       setShowSetAside(false);
     },
@@ -289,6 +448,66 @@ export function ShoppingModeScreen({ route, navigation }: any) {
         </View>
       )}
 
+      {activeStore && canUseStores && (
+        <View style={styles.storeBar}>
+          <Text style={styles.storeBarText} numberOfLines={1}>
+            {savedStore?.categoryOrder.length ? 'Walking order at ' : 'At '}
+            <Text style={styles.strong}>{activeStore}</Text>
+          </Text>
+          <TouchableOpacity
+            style={styles.chip}
+            disabled={extrasBusy}
+            onPress={imHere}
+            accessibilityRole="button"
+            accessibilityLabel={`I'm here now at ${activeStore}`}
+          >
+            <Text style={styles.chipText}>I'm here now</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+      {canUseStores && (
+        <View style={styles.toggles}>
+          <View style={styles.toggle}>
+            <Text style={styles.toggleText}>Ask where it was</Text>
+            <Switch value={shopping.askWhere} onValueChange={shopping.setAskWhere} accessibilityLabel="Ask where it was" />
+          </View>
+          <View style={styles.toggle}>
+            <Text style={styles.toggleText}>Pick store by location</Text>
+            <Switch
+              value={shopping.matchByLocation}
+              onValueChange={(on) => {
+                shopping.setMatchByLocation(on);
+                if (on) {
+                  autoMatched.current = true;
+                  void shopping
+                    .detectStore()
+                    .then((store) => store && setStoreFilter(store.name))
+                    .catch(() => undefined);
+                }
+              }}
+              accessibilityLabel="Pick the store by location, on this phone only"
+            />
+          </View>
+        </View>
+      )}
+
+      <ShoppingExtras
+        suggestions={shopping.context?.canEditStaples ? suggestions : []}
+        staples={missingStaples}
+        totalStaples={allStaples.length}
+        canEditStaples={!!shopping.context?.canEditStaples}
+        busy={extrasBusy}
+        onAddSuggestion={addSuggestion}
+        onDismissSuggestion={(s) =>
+          void runExtra('Could not dismiss', async () => {
+            await dismissShoppingSuggestion(taskId, s.description);
+            await shopping.refreshContext();
+          })
+        }
+        onAddStaples={addStaples}
+        onSaveAsStaples={saveAsStaples}
+      />
+
       <View style={styles.totals} accessibilityRole="summary">
         <Text style={styles.totalsMain}>
           In cart {formatMoney(totals.spent)}
@@ -335,7 +554,7 @@ export function ShoppingModeScreen({ route, navigation }: any) {
         }
         renderSectionHeader={({ section }) => {
           const s = section as Section;
-          if (!s.collapsible) return <Text style={styles.sectionHeader}>{s.title}</Text>;
+          if (!s.collapsible) return <Text style={[styles.sectionHeader, s.find && styles.findHeader]}>{s.title}</Text>;
           return (
             <TouchableOpacity
               onPress={() => (s.key === 'cart' ? setShowCart((v) => !v) : setShowSetAside((v) => !v))}
@@ -353,6 +572,7 @@ export function ShoppingModeScreen({ route, navigation }: any) {
           <ShoppingItemRow
             item={item}
             showStore={groupBy === 'category' && !activeStore}
+            location={savedStore ? locationText(locations, item.line.description) : undefined}
             onPress={() => onTap(item)}
             onMenu={() => setMenuFor(item)}
           />
@@ -392,10 +612,19 @@ export function ShoppingModeScreen({ route, navigation }: any) {
         checkOff={priceFor?.checkOff ?? false}
         onClose={() => setPriceFor(null)}
         onSubmit={(item, price) => {
-          if (priceFor?.checkOff) setStatus(item, 'purchased', price);
-          else void actions.patch(item.line._id, { actualUnitPrice: price ?? null }, item.path);
+          if (priceFor?.checkOff) {
+            setStatus(item, 'purchased', price);
+            maybeAskWhere(item);
+          } else void actions.patch(item.line._id, { actualUnitPrice: price ?? null }, item.path);
           setPriceFor(null);
         }}
+      />
+      <WhereWasItModal
+        item={whereFor}
+        storeName={activeStore ?? ''}
+        busy={extrasBusy}
+        onSkip={() => setWhereFor(null)}
+        onSave={(input) => void saveWhere(input)}
       />
       <ShoppingEditModal item={editing} onClose={() => setEditing(null)} onSave={onSaveEdit} />
     </View>
@@ -427,6 +656,13 @@ const styles = StyleSheet.create({
   segmentActive: { backgroundColor: '#fff' },
   segmentText: { color: '#555', fontWeight: '500' },
   segmentTextActive: { color: '#111' },
+  storeBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingHorizontal: 12, paddingTop: 10 },
+  storeBarText: { flex: 1, color: '#333' },
+  strong: { fontWeight: '700' },
+  toggles: { flexDirection: 'row', flexWrap: 'wrap', gap: 16, paddingHorizontal: 12, paddingTop: 6 },
+  toggle: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  toggleText: { fontSize: 13, color: '#555' },
+  findHeader: { color: '#b45309' },
   storeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingHorizontal: 12, paddingTop: 10 },
   chip: { paddingVertical: 8, paddingHorizontal: 14, borderRadius: 16, backgroundColor: '#f5f5f7' },
   chipActive: { backgroundColor: '#2563eb' },
