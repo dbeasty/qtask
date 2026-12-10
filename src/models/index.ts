@@ -225,7 +225,7 @@ const taskSchema = new Schema(
     materials: { type: [materialLineSchema], default: [] },
     // Shopping lists only: the "usual items" (Phase 7). Not serialised with the task; read and
     // written through /api/tasks/:id/shopping/staples.
-    staples: { type: [shoppingStapleSchema], default: undefined },
+    staples: { type: [shoppingStapleSchema] },
     laborLines: { type: [laborLineSchema], default: [] },
     hourlyRate: { type: Number, min: 0 },
     trainingHourlyRate: { type: Number, min: 0 },

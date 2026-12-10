@@ -108,7 +108,7 @@ describe('walking-order editing', () => {
 describe('store matching on the device', () => {
   const home = { _id: 'hd', geo: { lat: 59.3293, lng: 18.0686 } };
   const lidl = { _id: 'lidl', geo: { lat: 59.3326, lng: 18.0649 } };
-  const noGeo = { _id: 'x' };
+  const noGeo: { _id: string; geo?: { lat: number; lng: number } } = { _id: 'x' };
 
   it('measures distance', () => {
     const d = distanceMeters({ lat: 0, lng: 0 }, { lat: 0, lng: 1 });
