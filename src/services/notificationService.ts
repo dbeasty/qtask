@@ -27,6 +27,9 @@ export type NotificationPayload = {
   authorDisplayName?: string;
   authorEmail?: string;
   subtaskPath?: string[];
+  /** A comment on a shopping item: its line id and description. */
+  materialLineId?: string;
+  itemDescription?: string;
   feedbackId?: string;
   message?: string;
   reason?: string;

@@ -1,6 +1,7 @@
 import type {
   AppNotification,
   AuthUser,
+  Comment,
   CreateTaskInput,
   LoginResult,
   MaterialChangeResult,
@@ -265,6 +266,34 @@ export async function deleteMaterial(
     method: 'DELETE',
     timeoutMs: SHOPPING_TIMEOUT_MS,
   });
+}
+
+// ---- Shopping: comments on one item (docs/Shopping_Plan.md §9) ----
+
+/** Every item comment of a task, oldest first (one request gives the badges and the threads). */
+export async function listItemComments(taskId: string): Promise<Comment[]> {
+  const res = await request<{ comments: Comment[] }>(`/api/tasks/${taskId}/comments?lines=all`);
+  return res.comments;
+}
+
+export async function createItemComment(
+  taskId: string,
+  input: { materialLineId: string; subtaskPath?: readonly string[]; body: string; parentId?: string }
+): Promise<Comment> {
+  const res = await request<{ comment: Comment }>(`/api/tasks/${taskId}/comments`, {
+    method: 'POST',
+    body: {
+      body: input.body,
+      materialLineId: input.materialLineId,
+      ...(input.subtaskPath && input.subtaskPath.length > 0 ? { subtaskPath: [...input.subtaskPath] } : {}),
+      ...(input.parentId ? { parentId: input.parentId } : {}),
+    },
+  });
+  return res.comment;
+}
+
+export async function deleteComment(taskId: string, commentId: string): Promise<void> {
+  await request(`/api/tasks/${taskId}/comments/${commentId}`, { method: 'DELETE' });
 }
 
 /**

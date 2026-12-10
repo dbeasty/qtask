@@ -488,8 +488,14 @@ function commentsSubtaskPathQuery(path?: string[]): string {
 
 export async function getTaskComments(
   taskId: string,
-  subtaskPath?: string[]
+  subtaskPath?: string[],
+  /** One shopping item's thread, or every item comment of the task (docs/Shopping_Plan.md §9). */
+  item?: { materialLineId: string } | { lines: 'all' }
 ): Promise<{ comments: import('../types').Comment[] }> {
+  if (item) {
+    const query = 'lines' in item ? 'lines=all' : `materialLineId=${encodeURIComponent(item.materialLineId)}`;
+    return request(`/api/tasks/${taskId}/comments?${query}`);
+  }
   return request(`/api/tasks/${taskId}/comments${commentsSubtaskPathQuery(subtaskPath)}`);
 }
 
@@ -498,6 +504,7 @@ export async function createTaskComment(
   body: {
     body: string;
     subtaskPath?: string[];
+    materialLineId?: string;
     parentId?: string;
     notifyByEmail?: boolean;
   }

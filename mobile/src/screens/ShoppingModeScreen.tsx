@@ -1,4 +1,4 @@
-import { parseShoppingList, shoppingTotals, type ItemStatus, type Task } from '@qtask/shared';
+import { parseShoppingList, shoppingTotals, type Comment, type ItemStatus, type Task } from '@qtask/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import React, { useLayoutEffect, useMemo, useState } from 'react';
 import {
@@ -11,7 +11,16 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { ApiError, finishShoppingTrip, getTask } from '../api/client';
+import {
+  ApiError,
+  createItemComment,
+  deleteComment,
+  finishShoppingTrip,
+  getTask,
+  listItemComments,
+} from '../api/client';
+import { useAuth } from '../auth/AuthContext';
+import { ItemCommentsModal } from '../components/shopping/ItemCommentsModal';
 import { ShoppingEditModal, type ShoppingEditValues } from '../components/shopping/ShoppingEditModal';
 import { ShoppingItemActions } from '../components/shopping/ShoppingItemActions';
 import { ShoppingItemRow } from '../components/shopping/ShoppingItemRow';
@@ -54,6 +63,33 @@ export function ShoppingModeScreen({ route, navigation }: any) {
   const [priceFor, setPriceFor] = useState<{ item: ShoppingLine; checkOff: boolean } | null>(null);
   const [editing, setEditing] = useState<ShoppingLine | null>(null);
   const [finishSupported, setFinishSupported] = useState(true);
+  const [commentsFor, setCommentsFor] = useState<ShoppingLine | null>(null);
+
+  // Comments on single items (docs/Shopping_Plan.md §9): one request for badges and threads.
+  const { user } = useAuth();
+  const itemComments = useQuery({
+    queryKey: ['itemComments', taskId],
+    queryFn: () => listItemComments(taskId),
+    // Optional extra: an older server without it answers with the list thread, filtered out below.
+    retry: 1,
+  });
+  const commentsByLine = useMemo(() => {
+    const map = new Map<string, Comment[]>();
+    for (const c of itemComments.data ?? []) {
+      if (!c.materialLineId) continue;
+      map.set(c.materialLineId, [...(map.get(c.materialLineId) ?? []), c]);
+    }
+    return map;
+  }, [itemComments.data]);
+  const openComments = (item: ShoppingLine) => {
+    if (task && !flattenTaskLines(task).some((l) => l.line._id === item.line._id)) {
+      // Added offline and not saved yet: the server does not know its id.
+      Alert.alert('Not saved yet', 'This item is still waiting for signal. Comment on it once it is saved.');
+      return;
+    }
+    setCommentsFor(item);
+    void itemComments.refetch();
+  };
 
   useLayoutEffect(() => {
     navigation.setOptions({
@@ -177,6 +213,8 @@ export function ShoppingModeScreen({ route, navigation }: any) {
       void queryClient.invalidateQueries({ queryKey: ['task', taskId] });
       void queryClient.invalidateQueries({ queryKey: ['tasks'] });
       void queryClient.invalidateQueries({ queryKey: ['projects'] });
+      // Comments on the finished items moved to the trip history.
+      void queryClient.invalidateQueries({ queryKey: ['itemComments', taskId] });
       setShowCart(false);
       setShowSetAside(false);
     },
@@ -355,6 +393,8 @@ export function ShoppingModeScreen({ route, navigation }: any) {
             showStore={groupBy === 'category' && !activeStore}
             onPress={() => onTap(item)}
             onMenu={() => setMenuFor(item)}
+            commentCount={commentsByLine.get(item.line._id)?.length ?? 0}
+            onComments={() => openComments(item)}
           />
         )}
         ListFooterComponent={
@@ -385,6 +425,25 @@ export function ShoppingModeScreen({ route, navigation }: any) {
         onEdit={(item) => setEditing(item)}
         onDelete={onDelete}
         onPhoto={photoAccess.canUpdateStatus ? takeItemPhoto : undefined}
+        onComments={openComments}
+        commentCount={menuFor ? commentsByLine.get(menuFor.line._id)?.length ?? 0 : 0}
+      />
+      <ItemCommentsModal
+        item={commentsFor}
+        comments={commentsFor ? commentsByLine.get(commentsFor.line._id) ?? [] : []}
+        loading={itemComments.isFetching}
+        currentUserId={user?.id}
+        canComment={photoAccess.canUpdateStatus}
+        canModerate={photoAccess.canEdit}
+        onClose={() => setCommentsFor(null)}
+        onSend={async (item, body, parentId) => {
+          await createItemComment(taskId, { materialLineId: item.line._id, subtaskPath: item.path, body, parentId });
+          await itemComments.refetch();
+        }}
+        onDelete={async (comment) => {
+          await deleteComment(taskId, comment._id);
+          await itemComments.refetch();
+        }}
       />
       <PriceModal
         item={priceFor?.item ?? null}

@@ -86,4 +86,12 @@ describe('describeNotification', () => {
     const n = makeNotification({ type: 'something_new' as AppNotification['type'], payload: {} });
     expect(describeNotification(n)).toBe('Notification');
   });
+
+  it('names the shopping item a comment is on', () => {
+    const n = makeNotification({
+      type: 'task_comment',
+      payload: { authorDisplayName: 'Alex', taskTitle: 'Groceries', itemDescription: 'Milk', materialLineId: 'l1' },
+    });
+    expect(describeNotification(n)).toBe('Alex commented on Milk in "Groceries"');
+  });
 });

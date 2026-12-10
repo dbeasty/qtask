@@ -10,6 +10,9 @@ export function describeNotification(n: AppNotification): string {
       return `${n.payload.inviteeDisplayName ?? n.payload.inviteeEmail} declined your invite to "${n.payload.projectName}"`;
     case 'task_comment':
     case 'task_comment_reply':
+      if (n.payload.itemDescription) {
+        return `${n.payload.authorDisplayName ?? n.payload.authorEmail} commented on ${n.payload.itemDescription} in "${n.payload.taskTitle}"`;
+      }
       return `${n.payload.authorDisplayName ?? n.payload.authorEmail} commented on "${n.payload.taskTitle}"`;
     case 'feedback_rejected':
       return n.payload.reason ?? 'Your feedback was not accepted';

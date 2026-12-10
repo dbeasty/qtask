@@ -3,6 +3,7 @@ import {
   addMaterialItem,
   deleteMaterialItem,
   finishShoppingTrip,
+  getTaskComments,
   updateMaterialItem,
 } from '../api/client';
 import type { ItemStatus, MaterialLine, MaterialLineInput, Project, Task } from '../types';
@@ -17,6 +18,7 @@ import {
 } from '../utils/shopping';
 import { findSubtaskByPath } from '../utils/taskTree';
 import { LinePhotoThumb, PhotoCaptureButton } from './photos';
+import { TaskCommentsSection } from './TaskCommentsSection';
 
 const GROUP_BY_KEY = 'qtask.shopping.groupBy';
 const ASK_PRICE_KEY = 'qtask.shopping.askPrice';
@@ -113,6 +115,10 @@ export function ShoppingMode({
   const [finishBusy, setFinishBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Per-item comments (docs/Shopping_Plan.md §9): counts for the badges, and the open thread.
+  const [commentCounts, setCommentCounts] = useState<Record<string, number>>({});
+  const [commentsLineId, setCommentsLineId] = useState<string | null>(null);
+  const [commentsRefresh, setCommentsRefresh] = useState(0);
   const seqRef = useRef(0);
   const longPressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressFiredRef = useRef(false);
@@ -126,6 +132,24 @@ export function ShoppingMode({
   useEffect(() => () => {
     if (longPressRef.current) clearTimeout(longPressRef.current);
   }, []);
+  useEffect(() => {
+    let cancelled = false;
+    getTaskComments(task._id, undefined, { lines: 'all' })
+      .then(({ comments }) => {
+        if (cancelled) return;
+        const counts: Record<string, number> = {};
+        for (const comment of comments) {
+          if (comment.materialLineId) counts[comment.materialLineId] = (counts[comment.materialLineId] ?? 0) + 1;
+        }
+        setCommentCounts(counts);
+      })
+      .catch(() => {
+        // Badges are optional; the thread still opens from the item menu.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [task._id, commentsRefresh]);
 
   const lines = useMemo(
     () =>
@@ -331,6 +355,9 @@ export function ShoppingMode({
       onTaskChange(saved);
       setFinishing(null);
       setCartOpen(false);
+      // The finished items' comments moved to the trip history.
+      setCommentsLineId(null);
+      setCommentsRefresh((n) => n + 1);
       const count = trip.items.length;
       setNotice(
         `Trip saved: ${count} item${count === 1 ? '' : 's'}${trip.total > 0 ? `, ${formatMoney(trip.total)}` : ''}${trip.store ? ` at ${trip.store}` : ''}.`
@@ -374,6 +401,11 @@ export function ShoppingMode({
     const status = itemStatus(line);
     const checked = status !== 'needed';
     const quantity = formatQuantity(line.quantity, line.unit);
+    const commentCount = commentCounts[lineId] ?? 0;
+    const toggleComments = () => {
+      setMenuLineId(null);
+      setCommentsLineId((current) => (current === lineId ? null : lineId));
+    };
     return (
       <li key={lineId} className={`shopping-item shopping-item-${status}`}>
         <div className="shopping-item-row">
@@ -405,6 +437,17 @@ export function ShoppingMode({
             </span>
           </button>
           <LinePhotoThumb lineId={lineId} />
+          {commentCount > 0 && (
+            <button
+              type="button"
+              className="shopping-item-comments-badge"
+              aria-label={`${commentCount} comment${commentCount === 1 ? '' : 's'} on ${line.description}`}
+              aria-expanded={commentsLineId === lineId}
+              onClick={toggleComments}
+            >
+              💬 {commentCount}
+            </button>
+          )}
           {renderPrice(line)}
           {(canCheck || canEdit) && (
             <button
@@ -493,6 +536,9 @@ export function ShoppingMode({
                 Skip this trip
               </button>
             )}
+            <button type="button" role="menuitem" onClick={toggleComments}>
+              {commentCount > 0 ? `Comments (${commentCount})` : 'Comment'}
+            </button>
             {canEdit && (
               <button
                 type="button"
@@ -510,6 +556,22 @@ export function ShoppingMode({
                 Remove
               </button>
             )}
+          </div>
+        )}
+
+        {commentsLineId === lineId && (
+          <div className="shopping-item-comments">
+            <TaskCommentsSection
+              taskId={task._id}
+              subtaskPath={path}
+              materialLineId={lineId}
+              defaultOpen
+              title={`Comments on ${line.description}`}
+              currentUserId={currentUserId ?? ''}
+              canComment={canCheck}
+              canModerate={canEdit}
+              onCountChange={(count) => setCommentCounts((current) => ({ ...current, [lineId]: count }))}
+            />
           </div>
         )}
 

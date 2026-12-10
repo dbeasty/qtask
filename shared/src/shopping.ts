@@ -207,6 +207,14 @@ export interface GlobalShoppingList {
   projects: Record<string, { name: string }>;
 }
 
+/** A comment on an item as the trip history keeps it (bodies cut to 500 characters). */
+export interface ShoppingTripComment {
+  userId: string;
+  author: string;
+  body: string;
+  createdAt: string;
+}
+
 /** The `shopping_trip` activity written by "Finish trip". */
 export interface ShoppingTrip {
   store: string | null;
@@ -224,8 +232,10 @@ export interface ShoppingTrip {
     store?: string;
     purchasedAt?: string;
     purchasedBy?: string;
+    /** The item's comments, kept here when the trip removed the item (docs/Shopping_Plan.md §9). */
+    comments?: ShoppingTripComment[];
   }>;
-  skipped: Array<{ lineId: string; description: string }>;
+  skipped: Array<{ lineId: string; description: string; comments?: ShoppingTripComment[] }>;
   checkOffOrder: string[];
   buyers: string[];
   finishedBy: string;

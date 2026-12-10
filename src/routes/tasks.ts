@@ -15,6 +15,7 @@ tasksRouter.use('/:id/attachments', taskAttachmentsRouter);
 const createCommentSchema = z.object({
   body: z.string().trim().min(1, 'body is required').max(10000),
   subtaskPath: z.array(z.string()).optional(),
+  materialLineId: z.string().trim().min(1).max(100).optional(),
   parentId: z.string().optional(),
   notifyByEmail: z.boolean().optional(),
 });
@@ -713,6 +714,8 @@ tasksRouter.get('/:id/comments', async (req, res, next) => {
     const userId = getUserId(req);
     const comments = await commentService.listComments(userId, req.params.id!, {
       subtaskPath: parseSubtaskPathQuery(req.query.subtaskPath),
+      materialLineId: typeof req.query.materialLineId === 'string' && req.query.materialLineId ? req.query.materialLineId : undefined,
+      allLines: req.query.lines === 'all',
     });
     res.json({ comments });
   } catch (error) {

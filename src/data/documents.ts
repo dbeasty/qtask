@@ -107,6 +107,8 @@ export interface ProjectDoc extends TimestampedDoc {
 export interface CommentDoc extends TimestampedDoc {
   taskId: string;
   subtaskPath?: string[];
+  /** A comment on one shopping item (material line) of the node at subtaskPath. */
+  materialLineId?: string;
   userId: string;
   body: string;
   parentId?: string;

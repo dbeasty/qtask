@@ -5,6 +5,7 @@
  */
 
 import { Types } from 'mongoose';
+import type { TripComment } from '../services/commentCascade.js';
 import { HttpError } from './httpError.js';
 import {
   ITEM_STATUSES,
@@ -320,6 +321,8 @@ export interface ShoppingTripItem {
   store?: string;
   purchasedAt?: string;
   purchasedBy?: string;
+  /** The item's comments, copied here when the trip removed the item (docs/Shopping_Plan.md §9). */
+  comments?: TripComment[];
 }
 
 export interface ShoppingTripSummary {
@@ -330,7 +333,7 @@ export interface ShoppingTripSummary {
   /** The same lines at the estimate. */
   estimate: number;
   items: ShoppingTripItem[];
-  skipped: Array<{ lineId: string; description: string }>;
+  skipped: Array<{ lineId: string; description: string; comments?: TripComment[] }>;
   /** Bought line ids in the order they were checked off (by purchasedAt). */
   checkOffOrder: string[];
   /** Everyone who checked something off on this trip. */
