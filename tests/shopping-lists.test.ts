@@ -371,6 +371,7 @@ describe('shopping: global shopping page', () => {
 
     await addItem(alice.token, groceries._id, { description: 'Milk', store: 'Costco', category: 'Dairy' });
     await addItem(alice.token, groceries._id, { description: 'Bananas', store: 'Costco', category: 'Produce' });
+    // A shopping list's items get the keyword category when none is given (Phase 4 walking order).
     await addItem(alice.token, groceries._id, { description: 'Bread' });
     const done = await addItem(alice.token, groceries._id, { description: 'Butter', store: 'Costco' });
     await patchItem(alice.token, groceries._id, done, { status: 'purchased' }).expect(200);
@@ -382,7 +383,7 @@ describe('shopping: global shopping page', () => {
     const rows = all.body.rows as Row[];
     assert.deepEqual(
       rows.map((row) => `${row.store ?? '-'}/${row.category ?? '-'}/${row.description}`),
-      ['Costco/Dairy/Milk', 'Costco/Produce/Bananas', 'costco/-/Tarp', 'Home Depot/Roofing/Shingles', '-/-/Bread']
+      ['Costco/Dairy/Milk', 'Costco/Produce/Bananas', 'costco/-/Tarp', 'Home Depot/Roofing/Shingles', '-/Bakery/Bread']
     );
     assert.deepEqual(all.body.stores, ['Costco', 'Home Depot']);
     assert.ok(!rows.some((row) => row.description === 'Secret thing'), 'only accessible tasks');

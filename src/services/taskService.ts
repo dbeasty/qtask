@@ -43,6 +43,11 @@ import {
   reconcileTaskAttachmentsSafely,
 } from './attachmentCascade.js';
 import { enqueueEmbeddingJob } from './embeddingQueue.js';
+import { itemMemoryService } from './itemMemoryService.js';
+import { notifyShoppingItemsAdded } from './shoppingNotifier.js';
+import { storeService } from './storeService.js';
+import { categoryFor } from '../utils/shoppingCategory.js';
+import { normalizeStaples, serializeStaples, type StapleInput } from '../utils/staples.js';
 import { searchService } from './searchService.js';
 import { escapeRegex } from './searchUtils.js';
 
@@ -1033,14 +1038,70 @@ export class TaskService {
     userId: string,
     taskId: string,
     subtaskPath: string[],
-    input: MaterialLineInput,
-    source: 'user' | 'ai' = 'user'
+    input: Omit<MaterialLineInput, 'unitPrice' | 'quantity'> & { unitPrice?: number; quantity?: number },
+    source: 'user' | 'ai' = 'user',
+    options: { notify?: boolean } = {}
   ) {
-    return this.changeMaterials(userId, taskId, subtaskPath, 'editor', source, (lines) => {
-      const line = newMaterialLine(input, userId);
+    // Phase 7: what the user last gave this item (price, store, category, unit) fills the
+    // fields this add left out.
+    const { input: remembered, filled } = await itemMemoryService.prefill(userId, {
+      ...input,
+      quantity: input.quantity ?? 1,
+      unitPrice: input.unitPrice ?? 0,
+    } as MaterialLineInput);
+    let added: Record<string, unknown> | undefined;
+    const result = await this.changeMaterials(userId, taskId, subtaskPath, 'editor', source, (lines, task) => {
+      const lineInput = { ...remembered };
+      // Shopping lists (and the agent, everywhere) get the keyword category when none is known.
+      if (lineInput.category === undefined && (task.kind === 'shopping' || source === 'ai')) {
+        const category = categoryFor(lineInput.description ?? '');
+        if (category) lineInput.category = category;
+      }
+      const line = newMaterialLine(lineInput, userId);
       lines.push(line as unknown as Record<string, unknown>);
+      added = line as unknown as Record<string, unknown>;
       return { action: 'material.added', lineId: String(line._id), details: { description: line.description } };
     });
+    if (!result) return null;
+    if (added) {
+      // Only what the user said counts as a memory; prefilled values are already remembered.
+      await itemMemoryService.remember(userId, {
+        description: String(added.description ?? ''),
+        unit: input.unit === undefined ? undefined : input.unit,
+        unitPrice: input.unitPrice,
+        store: input.store === undefined ? undefined : input.store,
+        category: input.category === undefined ? undefined : input.category,
+      });
+    }
+    if (options.notify !== false) {
+      await notifyShoppingItemsAdded(result.doc, userId, [String(added?.description ?? '')]);
+    }
+    return { task: result.task, lineId: result.lineId, prefilled: filled };
+  }
+
+  /**
+   * Adds several items in one go (staples, suggestions). Each is its own per-item add; the other
+   * members hear about it once.
+   */
+  async addMaterials(
+    userId: string,
+    taskId: string,
+    subtaskPath: string[],
+    inputs: Array<Omit<MaterialLineInput, 'unitPrice' | 'quantity'> & { unitPrice?: number; quantity?: number }>,
+    source: 'user' | 'ai' = 'user'
+  ) {
+    let last: Awaited<ReturnType<TaskService['addMaterial']>> = null;
+    const lineIds: string[] = [];
+    for (const input of inputs) {
+      last = await this.addMaterial(userId, taskId, subtaskPath, input, source, { notify: false });
+      if (!last) return null;
+      lineIds.push(last.lineId);
+    }
+    if (inputs.length > 0) {
+      const task = await taskDocs().findById(taskId);
+      if (task) await notifyShoppingItemsAdded(task, userId, inputs.map((input) => input.description));
+    }
+    return { task: last?.task ?? null, lineIds };
   }
 
   async updateMaterial(
@@ -1054,7 +1115,8 @@ export class TaskService {
     const provided = Object.entries(patch).filter(([, value]) => value !== undefined).map(([key]) => key);
     if (provided.length === 0) throw new HttpError(400, 'Nothing to update');
     const executorOnly = provided.every((key) => EXECUTOR_MATERIAL_FIELDS.has(key));
-    return this.changeMaterials(
+    let description = '';
+    const result = await this.changeMaterials(
       userId,
       taskId,
       subtaskPath,
@@ -1064,9 +1126,22 @@ export class TaskService {
         const line = lines.find((candidate) => String(candidate._id) === lineId);
         if (!line) throw new HttpError(404, 'Material line not found');
         applyMaterialPatch(line, patch, userId);
+        description = String(line.description ?? '');
         return { action: 'material.updated', lineId, details: { description: line.description, ...patch } };
       }
     );
+    if (result && description) {
+      const paid = patch.actualUnitPrice ?? undefined;
+      await itemMemoryService.remember(userId, {
+        description,
+        unit: patch.unit,
+        unitPrice: paid !== undefined && paid > 0 ? paid : patch.unitPrice ?? undefined,
+        store: patch.store,
+        category: patch.category,
+      });
+    }
+    if (!result) return null;
+    return { task: result.task, lineId: result.lineId };
   }
 
   async deleteMaterial(
@@ -1076,12 +1151,13 @@ export class TaskService {
     lineId: string,
     source: 'user' | 'ai' = 'user'
   ) {
-    return this.changeMaterials(userId, taskId, subtaskPath, 'editor', source, (lines) => {
+    const result = await this.changeMaterials(userId, taskId, subtaskPath, 'editor', source, (lines) => {
       const index = lines.findIndex((candidate) => String(candidate._id) === lineId);
       if (index < 0) throw new HttpError(404, 'Material line not found');
       const [removed] = lines.splice(index, 1);
       return { action: 'material.removed', lineId, details: { description: removed?.description } };
     });
+    return result ? { task: result.task, lineId: result.lineId } : null;
   }
 
   /**
@@ -1160,7 +1236,26 @@ export class TaskService {
         source,
       });
       await this.notifyProjectProgress(this.getDocProjectIds(task));
-      return { task: serializeTask(task), trip: summary };
+
+      // Phase 7: remember what each item really cost and where it was bought.
+      for (const item of summary.items) {
+        await itemMemoryService.remember(item.purchasedBy ?? userId, {
+          description: item.description,
+          unit: item.unit,
+          unitPrice: item.actualUnitPrice ?? item.unitPrice,
+          store: item.store ?? summary.store ?? undefined,
+          category: item.category,
+          boughtAt: item.purchasedAt ? new Date(item.purchasedAt) : new Date(summary.finishedAt),
+        });
+      }
+      // Phase 4: a trip at a named store creates the store on first use and teaches it the
+      // order the aisles were walked in.
+      let store = null;
+      if (summary.store) {
+        const scope = await storeService.taskScope(userId, task, loaded.role);
+        store = await storeService.learnFromTrip(userId, scope, summary.store, summary.items, summary.checkOffOrder);
+      }
+      return { task: serializeTask(task), trip: summary, store };
     });
   }
 
@@ -1238,13 +1333,37 @@ export class TaskService {
     return owner;
   }
 
+  /** A shopping list's "usual items" (Phase 7). Anyone who can see the list can read them. */
+  async getShoppingStaples(userId: string, taskId: string) {
+    const { task, role } = await this.assertTaskAccess(userId, taskId, 'viewer');
+    return { staples: serializeStaples(task.staples), canEdit: roleAtLeast(role, 'editor') };
+  }
+
+  /** Replaces a list's usual items (editor or better). */
+  async setShoppingStaples(userId: string, taskId: string, staples: StapleInput[]) {
+    return withTaskSaveLock(taskId, async () => {
+      const loaded = await this.loadAccessibleTaskWithRole(userId, taskId, 'editor');
+      if (!loaded) throw new HttpError(404, 'Task not found');
+      const next = normalizeStaples(staples);
+      const { task } = await saveTaskWithVersionRetry(taskId, loaded.task, (doc) => {
+        (doc as Record<string, unknown>).staples = next;
+        return {};
+      });
+      await logActivity({ taskId, userId, action: 'shopping.staples', details: { count: next.length } });
+      return { staples: serializeStaples(task.staples) };
+    });
+  }
+
   private async changeMaterials(
     userId: string,
     taskId: string,
     subtaskPath: string[],
     minRole: ProjectRole,
     source: 'user' | 'ai',
-    mutate: (lines: Array<Record<string, unknown>>) => {
+    mutate: (
+      lines: Array<Record<string, unknown>>,
+      task: TaskDoc
+    ) => {
       action: string;
       lineId: string;
       details: Record<string, unknown>;
@@ -1264,7 +1383,7 @@ export class TaskService {
         const lines = Array.isArray(owner.materials)
           ? [...(owner.materials as Array<Record<string, unknown>>)]
           : [];
-        outcome = mutate(lines);
+        outcome = mutate(lines, task);
         owner.materials = lines;
         // replaceOne does not stamp updatedAt; the default shopping list is "the list used last"
         // (findDefaultShoppingList), so an item change has to count as a use.
@@ -1285,7 +1404,7 @@ export class TaskService {
       });
       await this.notifyProjectProgress(this.getDocProjectIds(task));
 
-      return { task: serializeTask(task), lineId: result.lineId };
+      return { task: serializeTask(task), lineId: result.lineId, doc: task };
     });
   }
 

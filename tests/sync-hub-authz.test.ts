@@ -191,4 +191,69 @@ describe('hub authorization', () => {
     assert.equal(hub.inner.count('attachments'), 2);
     assert.equal((await hub.inner.collection('attachments').findById(String(reference._id)))?.caption, undefined);
   });
+  it('replicates a project\'s stores and locations to members; executors use them, editors manage them', async () => {
+    await sharedProject('executor');
+    const store = await hub.store.collection('stores').create({
+      projectId,
+      userId: 'alice',
+      name: 'Home Depot',
+      nameKey: 'home depot',
+      categoryOrder: [],
+      recentTrips: [],
+    });
+    await hub.store.collection('storeLocations').create({
+      storeId: String(store._id),
+      projectId,
+      userId: 'alice',
+      itemKey: 'roofing nails',
+      description: 'Roofing nails',
+      aisle: '24',
+      updatedBy: 'alice',
+    });
+    await hub.store.collection('stores').create({ userId: 'alice', name: 'Private', nameKey: 'private' });
+    await hub.engine.capture();
+    await as('bob', bob)();
+    assert.equal(bob.inner.count('stores'), 1, 'only the shared project\'s store reaches the member');
+    assert.equal(bob.inner.count('storeLocations'), 1);
+
+    // An executor records where things are and sets "I'm here now"...
+    await bob.store.collection('storeLocations').create({
+      storeId: String(store._id),
+      projectId,
+      userId: 'bob',
+      itemKey: 'tarp',
+      description: 'Tarp',
+      aisle: '3',
+      updatedBy: 'bob',
+    });
+    await bob.store.collection('stores').updateOne({ _id: store._id }, { $set: { geo: { lat: 1, lng: 2 } } });
+    const ok = await as('bob', bob)();
+    assert.equal(ok.rejected.length, 0);
+    assert.equal(hub.inner.count('storeLocations'), 2);
+
+    // ...but may not rename the store.
+    await bob.store.collection('stores').updateOne({ _id: store._id }, { $set: { name: 'Mine', nameKey: 'mine' } });
+    const bad = await as('bob', bob)();
+    assert.equal(bad.rejected.length, 1);
+    assert.match(bad.rejected[0]!.reason, /executors may not change/);
+    assert.equal((await hub.inner.collection('stores').findById(String(store._id)))?.name, 'Home Depot');
+  });
+
+  it('keeps viewers from recording store locations', async () => {
+    await sharedProject('viewer');
+    const store = await hub.store.collection('stores').create({ projectId, userId: 'alice', name: 'Lidl', nameKey: 'lidl' });
+    await hub.engine.capture();
+    await as('bob', bob)();
+    await bob.store.collection('storeLocations').create({
+      storeId: String(store._id),
+      projectId,
+      userId: 'bob',
+      itemKey: 'milk',
+      description: 'Milk',
+      updatedBy: 'bob',
+    });
+    const result = await as('bob', bob)();
+    assert.equal(result.rejected.length, 1);
+    assert.equal(hub.inner.count('storeLocations'), 0);
+  });
 });

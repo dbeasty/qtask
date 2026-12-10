@@ -14,12 +14,17 @@ import type { ReplicatedCollection } from './types.js';
  *
  * `attachments` replicates the photo *documents* only; the image bytes stay in object storage
  * and are fetched through the authenticated routes (docs/Shopping_Plan.md §4).
+ *
+ * `stores` and `storeLocations` (§3.6) carry their project id, so they scope like tasks: a
+ * project's stores reach its members, a store without a project stays with its creator.
  */
 export const REPLICATED_COLLECTIONS: readonly ReplicatedCollection[] = [
   'projects',
   'tasks',
   'comments',
   'attachments',
+  'stores',
+  'storeLocations',
   'activities',
   'conversations',
   'notifications',
@@ -48,6 +53,9 @@ export const LOCAL_ONLY_COLLECTIONS = [
   'mcpOAuthRefreshTokens',
   'mcpOAuthPendingConsents',
   'userOAuthAuthCodes',
+  // Per-user item memory (last price / store / category) is derived on the server again from
+  // what the user does; a device has no use for another device's copy.
+  'itemMemories',
 ] as const;
 
 /** Never part of a document's replicated state, for any collection. */
@@ -114,6 +122,11 @@ export function computeScope(
           : undefined;
       return projectId ? projectScope(projectId) : userScope(owner);
     }
+    case 'stores':
+    case 'storeLocations': {
+      const projectId = typeof doc.projectId === 'string' && doc.projectId ? doc.projectId : undefined;
+      return projectId ? projectScope(projectId) : userScope(owner);
+    }
     case 'comments':
     case 'attachments':
     case 'activities': {
@@ -131,6 +144,8 @@ export const OWNER_FIELDS: Record<ReplicatedCollection, string[]> = {
   tasks: ['userId', 'assigneeId'],
   comments: ['userId'],
   attachments: ['createdBy'],
+  stores: ['userId'],
+  storeLocations: ['userId', 'updatedBy'],
   activities: ['userId'],
   conversations: ['userId'],
   notifications: ['userId'],

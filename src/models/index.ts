@@ -176,6 +176,18 @@ const subtaskSchema = new Schema(
 // percentComplete, arbitrary fields — none of it rejected).
 subtaskSchema.add({ subtasks: { type: [subtaskSchema], default: [] } });
 
+/** A per-list "usual item" (docs/Shopping_Plan.md §7, Phase 7), re-added with one tap. */
+const shoppingStapleSchema = new Schema(
+  {
+    description: { type: String, required: true, trim: true },
+    quantity: { type: Number, min: 0, default: 1 },
+    unit: { type: String, trim: true },
+    category: { type: String, trim: true },
+    store: { type: String, trim: true },
+  },
+  { _id: true }
+);
+
 const taskSchema = new Schema(
   {
     userId: { type: String, required: true, index: true },
@@ -211,6 +223,9 @@ const taskSchema = new Schema(
       enum: ['percent', 'hoursSpent', 'hoursRemaining'],
     },
     materials: { type: [materialLineSchema], default: [] },
+    // Shopping lists only: the "usual items" (Phase 7). Not serialised with the task; read and
+    // written through /api/tasks/:id/shopping/staples.
+    staples: { type: [shoppingStapleSchema], default: undefined },
     laborLines: { type: [laborLineSchema], default: [] },
     hourlyRate: { type: Number, min: 0 },
     trainingHourlyRate: { type: Number, min: 0 },
@@ -299,6 +314,89 @@ const attachmentSchema = new Schema(
 attachmentSchema.index({ taskId: 1, createdAt: 1 });
 
 export const AttachmentModel = model('Attachment', attachmentSchema);
+
+/**
+ * A store (docs/Shopping_Plan.md §3.6), shared by a project's members; no `projectId` = the
+ * creator's own. Material lines keep naming their store as free text and are matched to these
+ * by `nameKey` (case-insensitive name).
+ */
+const storeTripOrderSchema = new Schema(
+  {
+    at: { type: Date, required: true },
+    categories: { type: [String], default: [] },
+  },
+  { _id: false }
+);
+
+const storeSchema = new Schema(
+  {
+    projectId: { type: String, index: true },
+    userId: { type: String, required: true, index: true },
+    name: { type: String, required: true, trim: true, maxlength: 120 },
+    nameKey: { type: String, required: true, index: true },
+    address: { type: String, trim: true, maxlength: 300 },
+    geo: {
+      type: new Schema(
+        { lat: { type: Number, min: -90, max: 90, required: true }, lng: { type: Number, min: -180, max: 180, required: true } },
+        { _id: false }
+      ),
+    },
+    categoryOrder: { type: [String], default: [] },
+    categoryOrderManual: { type: Boolean, default: false },
+    recentTrips: { type: [storeTripOrderSchema], default: [] },
+    notes: { type: String, trim: true, maxlength: 1000 },
+  },
+  { timestamps: true }
+);
+
+export const StoreModel = model('Store', storeSchema);
+
+/** "Where is X in store Y": remembered per store and item, not per trip. */
+const storeLocationSchema = new Schema(
+  {
+    storeId: { type: String, required: true, index: true },
+    // The store's project, copied so sync can scope the document without a lookup.
+    projectId: { type: String, index: true },
+    userId: { type: String, required: true },
+    itemKey: { type: String, required: true },
+    description: { type: String, required: true, trim: true },
+    aisle: { type: String, trim: true, maxlength: 32 },
+    section: { type: String, trim: true, maxlength: 64 },
+    bay: { type: String, trim: true, maxlength: 32 },
+    note: { type: String, trim: true, maxlength: 500 },
+    photoId: { type: String },
+    updatedBy: { type: String, required: true },
+  },
+  { timestamps: true }
+);
+
+storeLocationSchema.index({ storeId: 1, itemKey: 1 });
+
+export const StoreLocationModel = model('StoreLocation', storeLocationSchema);
+
+/**
+ * What a user last did with an item (Phase 7): price, store, category and unit to prefill the
+ * next time it is added, and when they last dismissed a "you usually buy this" suggestion.
+ * Per user, never replicated: the server derives it again from what they do.
+ */
+const itemMemorySchema = new Schema(
+  {
+    userId: { type: String, required: true, index: true },
+    itemKey: { type: String, required: true },
+    description: { type: String, required: true, trim: true },
+    unit: { type: String, trim: true },
+    unitPrice: { type: Number, min: 0 },
+    store: { type: String, trim: true },
+    category: { type: String, trim: true },
+    lastBoughtAt: { type: Date },
+    suggestionDismissedAt: { type: Date },
+  },
+  { timestamps: true }
+);
+
+itemMemorySchema.index({ userId: 1, itemKey: 1 });
+
+export const ItemMemoryModel = model('ItemMemory', itemMemorySchema);
 
 const embeddingJobSchema = new Schema(
   {
@@ -523,6 +621,7 @@ const notificationSchema = new Schema(
         'task_comment_reply',
         'feedback_rejected',
         'feedback_reply',
+        'shopping_items_added',
       ],
       required: true,
     },

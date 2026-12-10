@@ -124,8 +124,8 @@ export function serializeTask(doc: Record<string, unknown>): SerializedTask {
 
   const projectIds = normalizeTaskProjectIds(obj);
   // The raw doc's `embedding` vector is internal (semantic search only) —
-  // never send it to clients.
-  const { embedding: _embedding, ...rest } = obj;
+  // never send it to clients. A shopping list's usual items (`staples`) have their own route.
+  const { embedding: _embedding, staples: _staples, ...rest } = obj;
 
   return {
     ...rest,

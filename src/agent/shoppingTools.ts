@@ -12,10 +12,11 @@ import { attachmentDocs } from '../services/attachmentCascade.js';
 import { conversationService } from '../services/conversationService.js';
 import { isPhotoReadMode, PHOTO_READ_MODES, photoVisionService, type PhotoReadMode } from '../services/photoVisionService.js';
 import { taskService } from '../services/taskService.js';
+import { describeLocation, storeLocationDocs, storeService } from '../services/storeService.js';
+import { itemKeyOf, storeNameKey } from '../types/store.js';
 import { ITEM_STATUSES, type ItemStatus, type MaterialLineInput } from '../types/task.js';
 import { HttpError } from '../utils/httpError.js';
 import { MATERIAL_TEXT_LIMITS } from '../utils/materialLine.js';
-import { categoryFor } from '../utils/shoppingCategory.js';
 import { parseAgentShoppingText, normalizeUnit } from '../utils/shoppingParse.js';
 import type { ToolDefinition, ToolExecutionContext, ToolResult } from './tools.js';
 
@@ -104,7 +105,9 @@ function toLineInput(item: ShoppingItemInput, extraNote?: string): MaterialLineI
     unitPrice: item.unitPrice ?? 0,
   };
   if (unit) line.unit = normalizeUnit(unit) ?? unit;
-  const category = categoryFor(description, item.category);
+  // Left out, the category comes from what the user last gave the item, else the keyword
+  // categoriser (taskService.addMaterial).
+  const category = cleanText(item.category);
   if (category) line.category = category;
   const store = cleanText(item.store);
   if (store) line.store = store;
@@ -172,6 +175,8 @@ interface CompactLine {
   actual?: number;
   note?: string;
   subtaskPath?: string[];
+  /** Where it is at the store asked about: "Aisle 24 · Roofing · bay B4". */
+  location?: string;
 }
 
 function compactLine(line: Record<string, unknown>, subtaskPath: string[], showStatus: boolean): CompactLine {
@@ -214,6 +219,22 @@ function sortLines(lines: CompactLine[]): CompactLine[] {
   return lines.sort(
     (a, b) =>
       (a.category ?? '￿').localeCompare(b.category ?? '￿') ||
+      a.description.localeCompare(b.description)
+  );
+}
+
+/** Walking order first (categories the store does not know after), then aisle, then name. */
+function sortByWalkingOrder(lines: CompactLine[], categoryOrder: readonly string[]): CompactLine[] {
+  const rank = new Map(categoryOrder.map((category, index) => [category.toLowerCase(), index]));
+  const aisle = (line: CompactLine) => {
+    const match = /aisle (\d+)/i.exec(line.location ?? '');
+    return match ? Number(match[1]) : Number.POSITIVE_INFINITY;
+  };
+  return lines.sort(
+    (a, b) =>
+      (rank.get((a.category ?? '').toLowerCase()) ?? categoryOrder.length) -
+        (rank.get((b.category ?? '').toLowerCase()) ?? categoryOrder.length) ||
+      aisle(a) - aisle(b) ||
       a.description.localeCompare(b.description)
   );
 }
@@ -436,6 +457,11 @@ export const shoppingToolDefinitions: ToolDefinition[] = [
         return true;
       };
 
+      // With a store: the store's records (walking order, remembered spots), matched by name.
+      const knownStores = store
+        ? (await storeService.listAccessibleStores(userId)).filter((candidate) => storeNameKey(candidate.name) === storeNameKey(store))
+        : [];
+
       let remaining = LIST_ITEM_LIMIT;
       let truncated = false;
       let count = 0;
@@ -445,7 +471,26 @@ export const shoppingToolDefinitions: ToolDefinition[] = [
         collectLines(task, [], keep, status === 'any', lines);
         if (lines.length === 0 && scope !== 'task') continue;
         count += lines.length;
-        const shown = sortLines(lines).slice(0, Math.max(0, remaining));
+        const taskProjects = new Set(
+          (Array.isArray(task.projectIds) ? task.projectIds : [task.projectId]).filter(Boolean).map(String)
+        );
+        const storeRecord =
+          knownStores.find((candidate) => candidate.projectId && taskProjects.has(candidate.projectId)) ??
+          knownStores.find((candidate) => !candidate.projectId) ??
+          knownStores[0];
+        if (storeRecord) {
+          const spots = await storeService.locationsByKey(
+            storeRecord._id,
+            lines.map((line) => itemKeyOf(line.description))
+          );
+          for (const line of lines) {
+            const spot = spots.get(itemKeyOf(line.description));
+            const text = spot ? describeLocation(spot) : '';
+            if (text) line.location = text;
+          }
+          sortByWalkingOrder(lines, storeRecord.categoryOrder);
+        }
+        const shown = (storeRecord ? lines : sortLines(lines)).slice(0, Math.max(0, remaining));
         if (shown.length < lines.length) truncated = true;
         remaining -= shown.length;
         lists.push({
@@ -465,6 +510,80 @@ export const shoppingToolDefinitions: ToolDefinition[] = [
             count,
             ...(truncated ? { truncated: true } : {}),
             lists,
+          },
+          null,
+          2
+        )
+      );
+    },
+  },
+  {
+    name: 'where_is',
+    description:
+      'Where an item is in a store, as remembered from earlier trips ("aisle 24, Roofing, bay B4"). Without store, every store that has a spot for it.',
+    parameters: {
+      type: 'object',
+      properties: {
+        item: { type: 'string', description: 'What to find, e.g. "roofing nails"' },
+        store: { type: 'string', description: 'Store name, e.g. "Home Depot"' },
+      },
+      required: ['item'],
+    },
+    zodShape: {
+      item: z.string().trim().min(1).max(MATERIAL_TEXT_LIMITS.description),
+      store: z.string().trim().min(1).max(MATERIAL_TEXT_LIMITS.store).optional(),
+    },
+    async execute(userId, input) {
+      const item = String(input.item ?? '').trim();
+      const storeName = typeof input.store === 'string' ? input.store.trim() : '';
+      const all = await storeService.listAccessibleStores(userId);
+      const wanted = storeNameKey(storeName);
+      let stores = all;
+      if (wanted) {
+        const exact = all.filter((store) => storeNameKey(store.name) === wanted);
+        stores = exact.length > 0 ? exact : all.filter((store) => storeNameKey(store.name).includes(wanted));
+        if (stores.length === 0) {
+          return ok(
+            JSON.stringify({
+              item,
+              store: storeName,
+              found: [],
+              message: `No store called "${storeName}" yet.`,
+              knownStores: all.map((store) => store.name).slice(0, 20),
+            })
+          );
+        }
+      }
+      if (stores.length === 0) return ok(JSON.stringify({ item, found: [], message: 'No stores saved yet.' }));
+      const byId = new Map(stores.map((store) => [store._id, store]));
+      const key = itemKeyOf(item);
+      let spots = await storeLocationDocs().find({ storeId: { $in: [...byId.keys()] }, itemKey: key });
+      if (spots.length === 0) {
+        // "nails" finds "roofing nails 1-1/4" and the other way round.
+        const candidates = await storeLocationDocs().find({ storeId: { $in: [...byId.keys()] } });
+        spots = candidates.filter((spot) => spot.itemKey.includes(key) || key.includes(spot.itemKey));
+      }
+      const found = spots.slice(0, 20).map((spot) => ({
+        store: byId.get(spot.storeId)?.name,
+        storeId: spot.storeId,
+        item: spot.description,
+        location: describeLocation(spot),
+        ...(spot.aisle ? { aisle: spot.aisle } : {}),
+        ...(spot.section ? { section: spot.section } : {}),
+        ...(spot.bay ? { bay: spot.bay } : {}),
+        ...(spot.note ? { note: spot.note } : {}),
+        ...(spot.photoId ? { hasPhoto: true } : {}),
+        updatedAt: new Date(spot.updatedAt).toISOString(),
+      }));
+      return ok(
+        JSON.stringify(
+          {
+            item,
+            ...(storeName ? { store: storeName } : {}),
+            found,
+            ...(found.length === 0
+              ? { message: `Nobody has recorded where ${item} is${storeName ? ` at ${storeName}` : ''} yet.` }
+              : {}),
           },
           null,
           2
@@ -695,6 +814,20 @@ export function normalizeShoppingToolArgs(name: string, args: Record<string, unk
       if (key in normalized) normalized[key] = toNumber(normalized[key]);
       if (normalized[key] === undefined) delete normalized[key];
     }
+  }
+
+  if (name === 'where_is') {
+    for (const alias of ['description', 'name', 'query', 'itemName']) {
+      if (!normalized.item && typeof normalized[alias] === 'string') {
+        normalized.item = normalized[alias];
+        delete normalized[alias];
+      }
+    }
+    if (!normalized.store && typeof normalized.storeName === 'string') {
+      normalized.store = normalized.storeName;
+      delete normalized.storeName;
+    }
+    if (normalized.store === '' || normalized.store === null) delete normalized.store;
   }
 
   if (name === 'get_shopping_list') {

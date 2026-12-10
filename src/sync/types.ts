@@ -11,6 +11,8 @@ export type ReplicatedCollection =
   | 'tasks'
   | 'comments'
   | 'attachments'
+  | 'stores'
+  | 'storeLocations'
   | 'activities'
   | 'conversations'
   | 'notifications';

@@ -73,6 +73,8 @@ export interface TaskDoc extends TimestampedDoc {
   assigneeId?: string;
   embedding?: number[];
   staging?: { conversationId: string; proposalId: string; stagedAt?: Date };
+  kind?: string;
+  staples?: Array<{ _id?: unknown; description: string; quantity?: number; unit?: string; category?: string; store?: string }>;
 }
 
 export interface ProjectDoc extends TimestampedDoc {
@@ -130,6 +132,48 @@ export interface AttachmentDoc extends TimestampedDoc {
   caption?: string;
   takenAt?: Date;
   createdBy: string;
+}
+
+/** A store (src/services/storeService.ts, docs/Shopping_Plan.md §3.6). */
+export interface StoreDoc extends TimestampedDoc {
+  projectId?: string | null;
+  userId: string;
+  name: string;
+  nameKey: string;
+  address?: string;
+  geo?: { lat: number; lng: number } | null;
+  categoryOrder?: string[];
+  categoryOrderManual?: boolean;
+  recentTrips?: Array<{ at: Date; categories: string[] }>;
+  notes?: string;
+}
+
+/** Where an item is in a store. */
+export interface StoreLocationDoc extends TimestampedDoc {
+  storeId: string;
+  projectId?: string | null;
+  userId: string;
+  itemKey: string;
+  description: string;
+  aisle?: string;
+  section?: string;
+  bay?: string;
+  note?: string;
+  photoId?: string;
+  updatedBy: string;
+}
+
+/** A user's last price / store / category / unit for an item (src/services/itemMemoryService.ts). */
+export interface ItemMemoryDoc extends TimestampedDoc {
+  userId: string;
+  itemKey: string;
+  description: string;
+  unit?: string;
+  unitPrice?: number;
+  store?: string;
+  category?: string;
+  lastBoughtAt?: Date;
+  suggestionDismissedAt?: Date;
 }
 
 export interface ActivityDoc extends CreatedDoc {
