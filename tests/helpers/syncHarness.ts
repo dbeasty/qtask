@@ -21,7 +21,7 @@ export interface Peer {
 
 export async function makePeer(
   name: string,
-  options: { role?: 'hub' | 'device'; now?: () => number; derived?: boolean; batchSize?: number } = {}
+  options: { role?: 'hub' | 'device'; now?: () => number; derived?: boolean; batchSize?: number; keyedArrays?: boolean } = {}
 ): Promise<Peer> {
   const inner = new MemoryDataStore();
   const meta = new MemoryMetaStore({ nodeId: name });
@@ -33,6 +33,7 @@ export async function makePeer(
     now: options.now,
     batchSize: options.batchSize,
     derived: options.derived ? createDefaultDerived() : undefined,
+    keyedArrays: options.keyedArrays,
   });
   await engine.init();
   return { name, inner, store, meta, engine };

@@ -25,6 +25,27 @@ export interface WireField {
   x?: 1;
   t: string;
   c: number;
+  /**
+   * Keyed arrays (`materials`, `steps`) from a peer that merges per element: element
+   * stamps by `_id`; sub-field values are in `v`. A peer that does not know `e`
+   * ignores it and merges the array as one value by `t`, which stays meaningful.
+   */
+  e?: Record<string, WireElem>;
+  /** Keyed arrays: the order register (see `keyed.ts`). */
+  o?: WireOrder;
+}
+
+/** One element of a keyed array: when it was added, its sub-field stamps, its tombstone. */
+export interface WireElem {
+  a: string;
+  f: Record<string, { t: string; c: number; x?: 1 }>;
+  d?: WireTombstone;
+}
+
+export interface WireOrder {
+  t: string;
+  c: number;
+  ids: string[];
 }
 
 export interface WireTombstone {
@@ -170,6 +191,7 @@ export interface SyncAuthorizer {
 export interface ConflictRecord {
   coll: ReplicatedCollection;
   id: string;
+  /** Top-level field, or `array.<elementId>.<subField>` for a keyed-array element. */
   field: string;
   kept: { t: string; value: unknown };
   discarded: { t: string; value: unknown };

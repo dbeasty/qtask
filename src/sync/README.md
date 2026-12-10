@@ -28,13 +28,50 @@ store, and treats the cloud as one more peer.
   from the data store, so no read path needs a `deletedAt` filter. **Delete wins**
   over a concurrent edit, whichever is later, and a deleted id stays deleted
   (application ids are never reused). Tombstones are never purged yet (plan Phase 5).
-* **Merge** is field level over top-level fields (arrays and sub-objects such as
-  `steps`, `subtasks`, `tags` are atomic values). Same field changed on both sides
+* **Merge** is field level over top-level fields (sub-objects and other arrays such as
+  `subtasks`, `tags` are atomic values; keyed arrays are per element, next item). Same field changed on both sides
   (neither side's dot is in the other's `vv`): later HLC wins, the loser is written to the `activities`
   collection (`action: 'sync_conflict'`, `source: 'system'`) and the engine's sync
   log. Derived fields (`percentComplete`, `progressShare`, `trackingRollup`,
   `updatedAt`, `embedding`) are never merged; after a merge they are recomputed by
   the registered `DerivedRecompute` hooks.
+* **Keyed arrays merge per element** (`keyed.ts`, shopping plan Phase 8a): a task's
+  top-level `materials` and `steps`, whose elements carry a string `_id`. The field's
+  record keeps, beside the data, `el[_id]` = one stamp per sub-field, the stamp that
+  added the element, and an element tombstone once it is removed; plus `o`, an order
+  register (the id sequence last written by a reorder, LWW). Element stamps are dots of
+  the document's counter, so the same three-way rule applies one level down:
+  different elements, or different sub-fields of one element, both survive; the same
+  sub-field changed on both sides is won by the later HLC and the loser is a
+  `sync_conflict` with `field: "materials.<_id>.<subField>"`; an element deleted on
+  one side stays deleted however late the other side's edit (delete wins, no
+  conflict). Order: the order register's live ids, then concurrent additions by
+  (added stamp, `_id`); an append or a removal is not a reorder, so concurrent appends
+  never contend. The field-level `{t, c}` is kept too (the later of both sides), and a
+  receiver whose merge yields a value neither side had mints a fresh field stamp, so the
+  stamp always names one value (needed for older peers, below). Derived fields
+  (shopping `percentComplete`, project `trackingRollup`) are recomputed after the merge
+  like any other.
+  * **Wire / older peers.** A keyed array still travels as the whole value `v` with the
+    field stamp `t`; element stamps ride in extra keys `e` / `o` that a pre-8a peer
+    ignores (no protocol bump). Such a peer merges the array as one value by `t`, which
+    stays correct because `t` changes with every new value. From such a peer
+    (no `e`): a write that descends from ours (our field dot is in its `vv`) is diffed
+    against our elements (changed sub-fields, new elements, removed elements become
+    element writes at its stamp), so it merges per element with everyone else's
+    concurrent edits; a write *concurrent* with ours falls back to the whole-field
+    rule (later stamp wins, loser logged as a `field: "materials"` conflict).
+  * **Persisted meta from before 8a** loads unchanged: `init()` gives such a record
+    element stamps at the field's own stamp (deterministic, no new stamp, no `seq`
+    bump). An array that is not keyed (an element without a string `_id`, duplicate
+    ids) stays atomic.
+  * **Not per element: arrays nested in `subtasks`** (a subtask's `materials` /
+    `steps`). `subtasks` is itself one atomic field; merging inside it needs subtasks
+    to be a keyed array of documents with their own nested keyed arrays (a recursive
+    record), which 8a does not do. Concurrent edits to a subtask's list conflict as
+    before (logged, not silent).
+  * `SyncEngineOptions.keyedArrays: false` behaves like a pre-8a engine (tests use it
+    to model older peers).
 * **Delta exchange** is cursor based and idempotent: each side keeps, per peer, the
   last `seq` it pushed and the last peer `seq` it pulled. Applying a document twice
   is a no-op. A changed peer `epoch` (its meta was reset) resets the cursors.
@@ -105,7 +142,7 @@ first sign-in.
 
 `clock.ts` HLC · `codec.ts` value encoding/hash · `policy.ts` what replicates ·
 `meta.ts` sync records · `tracker.ts` `SyncDataStore` · `merge.ts` three-way field
-merge · `engine.ts` capture/apply/delta · `transport.ts` · `hub.ts` · `client.ts` ·
+merge · `keyed.ts` per-element merge of keyed arrays · `engine.ts` capture/apply/delta · `transport.ts` · `hub.ts` · `client.ts` ·
 `adopt.ts` · `derived.ts`.
 
 ## Wiring
@@ -141,9 +178,22 @@ merge · `engine.ts` capture/apply/delta · `transport.ts` · `hub.ts` · `clien
 
 ## Known limits
 
-* Merge granularity is the top-level field. Concurrent edits to different elements of
-  one array (two new `steps`) conflict as a whole; the later side wins and the loser is
-  logged.
+* Merge granularity is the top-level field, except the keyed arrays `materials` and
+  `steps` of a task (per element). Other arrays, including those nested in `subtasks`,
+  conflict as a whole; the later side wins and the loser is logged.
+* Executors may not change `materials` through the hub (`EXECUTOR_TASK_FIELDS`), so an
+  executor's offline check-offs are rejected on push; online they use the per-item
+  endpoints. Letting them through needs the authorizer to look at element sub-fields
+  (`MergeOutcome.conflicts` / `arrays` carry the element ids; the changed sub-fields
+  are not exposed yet).
+* Per-element stamps cost sync-record space on list-heavy tasks: about 8.5 KB per task
+  with a 20-item list against about 1 KB with one stamp per array
+  (`node --expose-gc --import tsx tests/perf/keyedPerf.ts`); tasks with empty
+  `steps`/`materials` cost about 70 B more than before. Stamps are full HLC strings per
+  sub-field; a compact encoding (stamp table per record) would cut most of it.
+* Element tombstones, like document tombstones, are never purged. A local whole-array
+  save that brings back a deleted element (a stale client) keeps it in the local store
+  but it is not replicated.
 * A rejected push (role violation) leaves the change on the device; the device sees it
   in `SyncResult.rejected` and the log, but nothing reverts it.
 * Tasks moved out of a shared project are not removed from collaborators' devices.

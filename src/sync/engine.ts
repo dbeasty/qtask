@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto';
 import { HybridClock, stampWall } from './clock.js';
 import { decodeValue, encodeValue, hashEncoded } from './codec.js';
 import { mergeRecords, type MergeOutcome } from './merge.js';
+import { buildKeyed, captureKeyed, elemsToWire, elementValue, enrichKeyed, isKeyedArray, orderOf } from './keyed.js';
 import { isLive, recKey, type DocRec, type FieldRec, type MetaStore } from './meta.js';
 import { computeScope, isSyncedField, REPLICATED_COLLECTIONS } from './policy.js';
 import { ALL_MARK, type SyncDataStore } from './tracker.js';
@@ -58,6 +59,12 @@ export interface SyncEngineOptions {
   /** Injectable for tests. */
   now?: () => number;
   batchSize?: number;
+  /**
+   * Merge keyed arrays (`materials`, `steps`) per element (default `true`). `false`
+   * behaves exactly like an engine from before Phase 8a (one stamp per array); it
+   * exists to test compatibility with such peers.
+   */
+  keyedArrays?: boolean;
 }
 
 const COLL_ORDER = new Map(REPLICATED_COLLECTIONS.map((name, index) => [name, index]));
@@ -197,6 +204,7 @@ export class SyncEngine {
   private readonly afterApply?: SyncEngineOptions['afterApply'];
   private readonly now: () => number;
   private readonly batchSize: number;
+  private readonly keyedArrays: boolean;
   private readonly inflight = new InFlight();
   /** Totals since start, client and server side. */
   private readonly traffic: SyncTraffic = emptyTraffic();
@@ -212,6 +220,7 @@ export class SyncEngine {
     this.afterApply = options.afterApply;
     this.now = options.now ?? Date.now;
     this.batchSize = options.batchSize ?? CHUNK;
+    this.keyedArrays = options.keyedArrays !== false;
     this.clock = new HybridClock(this.meta.nodeId, this.now, this.meta.clock || undefined);
   }
 
@@ -336,9 +345,12 @@ export class SyncEngine {
     }
 
     const changedFields: Array<[string, number, boolean]> = [];
-    for (const [name, { h }] of Object.entries(encoded)) {
+    for (const [name, { v, h }] of Object.entries(encoded)) {
       const current = rec.fields[name];
       if (!current || current.x || current.h !== h) changedFields.push([name, h, false]);
+      // A keyed array recorded before per-element merge: give it element records at its
+      // own stamp (deterministic, so every upgraded peer derives the same ones).
+      else if (!current.el && this.keyedArrays && isKeyedArray(coll, name)) enrichKeyed(current, v);
     }
     for (const [name, current] of Object.entries(rec.fields)) {
       if (!(name in encoded) && !current.x) changedFields.push([name, 0, true]);
@@ -353,7 +365,8 @@ export class SyncEngine {
       const c = (rec.vv[node] ?? 0) + 1;
       rec.vv[node] = c;
       for (const [name, h, removed] of changedFields) {
-        const next: FieldRec = removed ? { t, c, h: 0, x: 1 } : { t, c, h };
+        const keyed = !removed && this.keyedArrays && isKeyedArray(coll, name) ? captureKeyed(rec.fields[name], encoded[name]!.v, h, t, c) : null;
+        const next: FieldRec = keyed ?? (removed ? { t, c, h: 0, x: 1 } : { t, c, h });
         rec.fields[name] = next;
       }
       rec.ut = stampWall(t);
@@ -415,7 +428,7 @@ export class SyncEngine {
     if (wire.del) this.clock.observe(wire.del.t);
 
     const local = this.meta.get(key);
-    const merge = mergeRecords(local, wire);
+    const merge = mergeRecords(local, wire, { keyedArrays: this.keyedArrays });
     if (!merge.changed && local) return { applied: false, conflicts: 0 };
 
     const coll = this.inner.collection(wire.coll);
@@ -428,8 +441,39 @@ export class SyncEngine {
 
     const set: Doc = {};
     const unset: Record<string, 1> = {};
+    let equalsRemote = merge.equalsRemote;
     for (const name of merge.takeRemote) {
       const field = wire.fields[name]!;
+      const merged = merge.fields[name];
+      if (merged?.el && !merged.x) {
+        // A keyed array: the stored value is built from the merged element records,
+        // taking each sub-field from the side whose write won.
+        const plan = merge.arrays[name] ?? {
+          pick: Object.fromEntries(
+            Object.entries(merged.el)
+              .filter(([, e]) => !e.d)
+              .map(([id, e]) => [id, Object.fromEntries(Object.keys(e.f).filter((sub) => !e.f[sub]!.x).map((sub) => [sub, 'r' as const]))])
+          ),
+          order: orderOf(merged.el, merged.o),
+          mixed: false,
+        };
+        const built = buildKeyed(plan, current ? encodeValue(current[name]) : undefined, field.v);
+        const h = hashEncoded(built);
+        // The value differs from what the kept field stamp names (a merge of both sides,
+        // or an incoming whole array holding an element deleted here): that is a new
+        // state, so it gets a stamp of its own for peers that compare only field stamps.
+        if (plan.mixed || (!merge.arrays[name] && h !== hashEncoded(field.v))) {
+          const t = this.clock.tick();
+          const c = (merge.vv[this.nodeId] ?? 0) + 1;
+          merge.vv[this.nodeId] = c;
+          merge.fields[name] = { ...merged, t, c, h };
+          equalsRemote = false;
+        } else {
+          merge.fields[name] = { ...merged, h };
+        }
+        set[name] = decodeValue(built);
+        continue;
+      }
       if (field.x) unset[name] = 1;
       else set[name] = decodeValue(field.v);
     }
@@ -463,6 +507,25 @@ export class SyncEngine {
     let conflictCount = 0;
     for (const conflict of merge.conflicts) {
       conflictCount += 1;
+      if (conflict.element) {
+        const { array, id, sub } = conflict.element;
+        const localValue = current ? elementValue(encodeValue(current[array]), id, sub) : undefined;
+        const remoteValue = elementValue(wire.fields[array]?.v, id, sub);
+        const localSide = { t: conflict.localT, value: localValue };
+        const remoteSide = { t: conflict.remoteT, value: remoteValue };
+        await this.recordConflict(
+          {
+            coll: wire.coll,
+            id: wire.id,
+            field: conflict.field,
+            kept: conflict.winner === 'remote' ? remoteSide : localSide,
+            discarded: conflict.winner === 'remote' ? localSide : remoteSide,
+          },
+          finalDoc ?? current ?? {},
+          peerId
+        );
+        continue;
+      }
       const localField = local?.fields[conflict.field];
       const remoteField = wire.fields[conflict.field]!;
       const localValue = current ? encodeValue(current[conflict.field]) : undefined;
@@ -493,7 +556,7 @@ export class SyncEngine {
       vv: merge.vv,
       del: merge.del,
       seq: 0,
-      src: merge.equalsRemote ? peerId : null,
+      src: equalsRemote ? peerId : null,
       ut: Math.max(local?.ut ?? 0, ...Object.values(wire.fields).map((f) => stampWall(f.t)), wire.del ? stampWall(wire.del.t) : 0),
     };
     if (this.role === 'hub' && finalDoc) {
@@ -596,7 +659,7 @@ export class SyncEngine {
           for (const [name, f] of Object.entries(rec.fields)) {
             fields[name] = f.x
               ? { x: 1, t: f.t, c: f.c }
-              : { v: encodeValue(doc[name]), t: f.t, c: f.c };
+              : { v: encodeValue(doc[name]), t: f.t, c: f.c, ...elemsToWire(f) };
           }
         }
         out.push({ coll, id: rec.id, scope: rec.scope, fields, vv: rec.vv, ...(rec.del ? { del: rec.del } : {}) });
