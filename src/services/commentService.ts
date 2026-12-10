@@ -41,6 +41,27 @@ function bodyPreview(body: string): string {
   return `${trimmed.slice(0, BODY_PREVIEW_LENGTH)}…`;
 }
 
+/** Finds a shopping item (material line) on the node at subtaskPath. */
+function findLine(
+  task: { materials?: unknown; subtasks?: unknown },
+  subtaskPath: string[],
+  lineId: string
+): { _id?: unknown; description?: string; addedBy?: string; purchasedBy?: string } | null {
+  let node: { materials?: unknown; subtasks?: unknown } | undefined = task;
+  for (const id of subtaskPath) {
+    const children: unknown = node?.subtasks;
+    node = Array.isArray(children)
+      ? (children as Array<{ _id?: unknown; materials?: unknown; subtasks?: unknown }>).find((child) => String(child._id) === id)
+      : undefined;
+  }
+  if (!node || !Array.isArray(node.materials)) return null;
+  return (
+    (node.materials as Array<{ _id?: unknown; description?: string; addedBy?: string; purchasedBy?: string }>).find(
+      (line) => String(line._id) === lineId
+    ) ?? null
+  );
+}
+
 function subtaskPathQuery(subtaskPath: string[]): Record<string, unknown> {
   if (subtaskPath.length === 0) {
     return { $or: [{ subtaskPath: { $exists: false } }, { subtaskPath: { $size: 0 } }] };
@@ -69,6 +90,7 @@ async function serializeComments(docs: Array<{
   _id: unknown;
   taskId: string;
   subtaskPath?: string[];
+  materialLineId?: string;
   userId: string;
   body: string;
   parentId?: string | null;
@@ -131,8 +153,14 @@ async function notifyCommentRecipients(input: {
   parentAuthorUserId?: string;
   notifyByEmail: boolean;
   notificationType: NotificationType;
+  /** A comment on a shopping item: named in the notification, and its adder and buyer hear of it. */
+  item?: { lineId: string; description: string; addedBy?: string; purchasedBy?: string };
 }): Promise<void> {
   const recipientIds = new Set<string>();
+
+  for (const id of [input.item?.addedBy, input.item?.purchasedBy]) {
+    if (id && id !== input.authorUserId) recipientIds.add(id);
+  }
 
   if (input.task.assigneeId && input.task.assigneeId !== input.authorUserId) {
     recipientIds.add(input.task.assigneeId);
@@ -158,6 +186,7 @@ async function notifyCommentRecipients(input: {
     authorDisplayName: input.authorDisplayName,
     authorEmail: input.authorEmail,
     subtaskPath: input.subtaskPath.length > 0 ? input.subtaskPath : undefined,
+    ...(input.item ? { materialLineId: input.item.lineId, itemDescription: input.item.description } : {}),
     projectId,
     projectName,
   };
@@ -172,7 +201,7 @@ async function notifyCommentRecipients(input: {
       await sendCommentNotificationEmail({
         to: user.email,
         authorName: authorLabel,
-        taskTitle: input.task.title,
+        taskTitle: input.item ? `${input.item.description} (${input.task.title})` : input.task.title,
         commentPreview: preview,
         taskId: String(input.task._id),
         subtaskPath: input.subtaskPath,
@@ -195,8 +224,16 @@ export class CommentService {
   async listComments(userId: string, taskId: string, options: ListCommentsOptions = {}): Promise<Comment[]> {
     await taskService.assertTaskAccess(userId, taskId, 'viewer');
 
-    const subtaskPath = normalizeSubtaskPath(options.subtaskPath);
-    const docs = await commentDocs().find({ taskId, ...subtaskPathQuery(subtaskPath) }, { sort: { createdAt: 1 } });
+    let query: Record<string, unknown>;
+    if (options.materialLineId) {
+      query = { taskId, materialLineId: options.materialLineId };
+    } else if (options.allLines) {
+      query = { taskId, materialLineId: { $exists: true } };
+    } else {
+      // The task's (or subtask's) own thread: item comments have threads of their own.
+      query = { taskId, ...subtaskPathQuery(normalizeSubtaskPath(options.subtaskPath)), materialLineId: { $exists: false } };
+    }
+    const docs = await commentDocs().find(query, { sort: { createdAt: 1 } });
 
     return serializeComments(docs);
   }
@@ -222,10 +259,24 @@ export class CommentService {
       assigneeId?: string | null;
       projectIds?: string[];
       projectId?: string | null;
+      materials?: unknown;
       subtasks?: Array<{ _id: { toString(): string }; subtasks?: unknown[] }>;
     };
     const subtaskPath = normalizeSubtaskPath(input.subtaskPath);
     taskService.assertSubtaskPathExists(task, subtaskPath);
+
+    const materialLineId = input.materialLineId?.trim() || undefined;
+    let item: { lineId: string; description: string; addedBy?: string; purchasedBy?: string } | undefined;
+    if (materialLineId) {
+      const line = findLine(task, subtaskPath, materialLineId);
+      if (!line) throw new HttpError(404, 'Item not found');
+      item = {
+        lineId: materialLineId,
+        description: String(line.description ?? '').trim() || 'an item',
+        addedBy: line.addedBy ?? undefined,
+        purchasedBy: line.purchasedBy ?? undefined,
+      };
+    }
 
     const body = input.body.trim();
     if (!body) {
@@ -248,7 +299,7 @@ export class CommentService {
       }
 
       const parentPath = parent.subtaskPath ?? [];
-      if (parentPath.join(',') !== subtaskPath.join(',')) {
+      if (parentPath.join(',') !== subtaskPath.join(',') || (parent.materialLineId ?? undefined) !== materialLineId) {
         throw new HttpError(400, 'Parent comment belongs to a different task scope');
       }
 
@@ -263,6 +314,7 @@ export class CommentService {
     const doc = await commentDocs().create({
       taskId,
       subtaskPath,
+      ...(materialLineId ? { materialLineId } : {}),
       userId,
       body,
       parentId: input.parentId,
@@ -276,6 +328,7 @@ export class CommentService {
         commentId: String(doc._id),
         bodyPreview: bodyPreview(body),
         subtaskPath: subtaskPath.length > 0 ? subtaskPath : undefined,
+        ...(item ? { materialLineId: item.lineId, description: item.description } : {}),
         parentId: input.parentId,
       },
     });
@@ -302,6 +355,7 @@ export class CommentService {
       parentAuthorUserId,
       notifyByEmail: Boolean(input.notifyByEmail),
       notificationType,
+      item,
     });
 
     await enqueueEmbeddingJob(taskId);
@@ -311,6 +365,7 @@ export class CommentService {
         _id: doc._id,
         taskId: doc.taskId,
         subtaskPath: doc.subtaskPath,
+        materialLineId: doc.materialLineId,
         userId: doc.userId,
         body: doc.body,
         parentId: doc.parentId ?? undefined,
@@ -370,6 +425,7 @@ export class CommentService {
         _id: doc._id,
         taskId: doc.taskId,
         subtaskPath: doc.subtaskPath,
+        materialLineId: doc.materialLineId,
         userId: doc.userId,
         body: doc.body,
         parentId: doc.parentId ?? undefined,

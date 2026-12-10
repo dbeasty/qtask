@@ -17,6 +17,9 @@ interface Props {
   onClaim?: (item: ShoppingLine) => void;
   /** "Not getting it": let go of your own claim; shown when given. */
   onRelease?: (item: ShoppingLine) => void;
+  /** Open the item's comments (docs/Shopping_Plan.md §9); shown when given. */
+  onComments?: (item: ShoppingLine) => void;
+  commentCount?: number;
 }
 
 const STATUS_ACTIONS: { status: ItemStatus; label: string }[] = [
@@ -37,6 +40,8 @@ export function ShoppingItemActions({
   onPhoto,
   onClaim,
   onRelease,
+  onComments,
+  commentCount = 0,
 }: Props) {
   const insets = useSafeAreaInsets();
   const current = item?.line.status ?? 'needed';
@@ -60,6 +65,9 @@ export function ShoppingItemActions({
         {onRelease && <SheetButton label="Not getting it" onPress={act(onRelease)} />}
         <SheetButton label="Set price paid" onPress={act(onPrice)} />
         {onPhoto && <SheetButton label="📷 Photo of it" onPress={act(onPhoto)} />}
+        {onComments && (
+          <SheetButton label={commentCount > 0 ? `💬 Comments (${commentCount})` : '💬 Comment'} onPress={act(onComments)} />
+        )}
         <SheetButton label="Edit" onPress={act(onEdit)} />
         <SheetButton label="Remove from list" destructive onPress={act(onDelete)} />
         <SheetButton label="Cancel" onPress={onClose} />

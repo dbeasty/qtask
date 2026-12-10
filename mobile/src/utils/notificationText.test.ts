@@ -96,4 +96,12 @@ describe('describeNotification', () => {
     const one = makeNotification({ type: 'shopping_items_added', payload: { authorEmail: 'a@x.com', taskTitle: 'Groceries', itemCount: 1 } });
     expect(describeNotification(one)).toBe('a@x.com added an item to "Groceries"');
   });
+
+  it('names the shopping item a comment is on', () => {
+    const n = makeNotification({
+      type: 'task_comment',
+      payload: { authorDisplayName: 'Alex', taskTitle: 'Groceries', itemDescription: 'Milk', materialLineId: 'l1' },
+    });
+    expect(describeNotification(n)).toBe('Alex commented on Milk in "Groceries"');
+  });
 });
