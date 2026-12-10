@@ -9,13 +9,15 @@ const STATUS_MARK: Record<string, string> = { purchased: '✓', on_hand: '⌂', 
 interface Props {
   item: ShoppingLine;
   showStore: boolean;
+  /** Who is getting it ("you" for the viewer); omitted when unclaimed or already shown by grouping. */
+  assigneeName?: string | null;
   /** Tap: check off (or back to needed). */
   onPress: () => void;
   /** Long-press or swipe: on hand / skipped / price / edit / delete. */
   onMenu: () => void;
 }
 
-export function ShoppingItemRow({ item, showStore, onPress, onMenu }: Props) {
+export function ShoppingItemRow({ item, showStore, assigneeName, onPress, onMenu }: Props) {
   const { line } = item;
   const status = line.status ?? 'needed';
   const done = status !== 'needed';
@@ -44,6 +46,7 @@ export function ShoppingItemRow({ item, showStore, onPress, onMenu }: Props) {
   const qty = formatQuantity(line);
   const price = line.actualUnitPrice ?? (line.unitPrice > 0 ? line.unitPrice : undefined);
   const meta = [
+    assigneeName && !done ? (assigneeName === 'you' ? "you're getting it" : `${assigneeName} is getting it`) : undefined,
     showStore ? line.store : undefined,
     item.owner,
     line.note,

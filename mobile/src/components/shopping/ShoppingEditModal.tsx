@@ -6,6 +6,9 @@ export type ShoppingEditValues = EditValues;
 
 interface Props {
   item: ShoppingLine | null;
+  /** Who the item can be assigned to; the picker shows only when there is someone besides you. */
+  members?: Array<{ userId: string; name: string }>;
+  currentUserId?: string;
   onClose: () => void;
   onSave: (item: ShoppingLine, values: ShoppingEditValues) => void;
 }
@@ -23,8 +26,10 @@ const FIELDS: { key: keyof Draft; label: string; numeric?: boolean }[] = [
   { key: 'note', label: 'Note' },
 ];
 
-export function ShoppingEditModal({ item, onClose, onSave }: Props) {
+export function ShoppingEditModal({ item, members = [], currentUserId, onClose, onSave }: Props) {
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [assigneeId, setAssigneeId] = useState('');
+  const canAssign = members.length > 1;
 
   useEffect(() => {
     if (!item) {
@@ -42,6 +47,7 @@ export function ShoppingEditModal({ item, onClose, onSave }: Props) {
       store: l.store ?? '',
       note: l.note ?? '',
     });
+    setAssigneeId(l.assigneeId ?? '');
   }, [item]);
 
   if (!item || !draft) return null;
@@ -59,8 +65,17 @@ export function ShoppingEditModal({ item, onClose, onSave }: Props) {
       category: draft.category.trim(),
       store: draft.store.trim(),
       note: draft.note.trim(),
+      ...(canAssign ? { assigneeId } : {}),
     });
   };
+
+  const choices: Array<{ userId: string; label: string }> = [
+    { userId: '', label: 'Anyone' },
+    ...members.map((m) => ({ userId: m.userId, label: m.userId === currentUserId ? 'Me' : m.name })),
+    ...(assigneeId && !members.some((m) => m.userId === assigneeId)
+      ? [{ userId: assigneeId, label: 'Someone no longer on the list' }]
+      : []),
+  ];
 
   return (
     <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
@@ -87,6 +102,28 @@ export function ShoppingEditModal({ item, onClose, onSave }: Props) {
               />
             </View>
           ))}
+          {canAssign && (
+            <View>
+              <Text style={styles.label}>Who is getting it</Text>
+              <View style={styles.chips} accessibilityRole="radiogroup">
+                {choices.map((c) => {
+                  const selected = c.userId === assigneeId;
+                  return (
+                    <TouchableOpacity
+                      key={c.userId || '__anyone'}
+                      style={[styles.chip, selected && styles.chipActive]}
+                      onPress={() => setAssigneeId(c.userId)}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected }}
+                      accessibilityLabel={c.userId ? `${c.label} is getting it` : 'Anyone can get it'}
+                    >
+                      <Text style={[styles.chipText, selected && styles.chipTextActive]}>{c.label}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </View>
+          )}
         </ScrollView>
       </KeyboardAvoidingView>
     </Modal>
@@ -110,4 +147,9 @@ const styles = StyleSheet.create({
   content: { padding: 16, paddingBottom: 48 },
   label: { fontSize: 12, color: '#888', marginTop: 14, marginBottom: 6, textTransform: 'uppercase' },
   input: { borderWidth: 1, borderColor: '#ccc', borderRadius: 8, padding: 12, fontSize: 16 },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  chip: { paddingVertical: 8, paddingHorizontal: 14, borderRadius: 16, backgroundColor: '#f5f5f7' },
+  chipActive: { backgroundColor: '#2563eb' },
+  chipText: { color: '#333', fontSize: 14 },
+  chipTextActive: { color: '#fff' },
 });

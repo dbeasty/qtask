@@ -3,7 +3,7 @@
  * agent: the forgiving quick-add parser and small list arithmetic. See docs/Shopping_Plan.md.
  */
 
-import type { ItemStatus, MaterialLine } from './types';
+import type { ItemStatus, MaterialLine, Project } from './types';
 
 export interface ParsedShoppingItem {
   description: string;
@@ -160,6 +160,8 @@ export interface ShoppingSource {
   note?: string;
   dueDate?: string;
   addedBy?: string;
+  /** Who is picking it up. */
+  assigneeId?: string;
   purchasedBy?: string;
   purchasedAt?: string;
   /** The viewer may check this line off. */
@@ -182,6 +184,10 @@ export interface ShoppingRow {
   neededBy: string | null;
   estimate: number;
   spent: number;
+  /** Distinct assignees of the sources still needed (all sources when none are), sorted. */
+  assigneeIds: string[];
+  /** Some of those sources are unclaimed (only meaningful when `assigneeIds` is not empty). */
+  partlyUnassigned: boolean;
   sources: ShoppingSource[];
 }
 
@@ -197,6 +203,8 @@ export interface ProjectShoppingList {
   role: string;
   rows: ShoppingRow[];
   totals: ShoppingRowTotals;
+  /** Display names of everyone a row is assigned to. */
+  people: Record<string, string>;
 }
 
 export interface GlobalShoppingList {
@@ -205,6 +213,8 @@ export interface GlobalShoppingList {
   rows: ShoppingRow[];
   totals: ShoppingRowTotals;
   projects: Record<string, { name: string }>;
+  /** Display names of everyone a row is assigned to. */
+  people: Record<string, string>;
 }
 
 /** The `shopping_trip` activity written by "Finish trip". */
@@ -230,4 +240,55 @@ export interface ShoppingTrip {
   buyers: string[];
   finishedBy: string;
   finishedAt: string;
+}
+
+/**
+ * What an assignee label says: nothing when unclaimed, the person's name when one person has
+ * it, "split" across people otherwise. `nameOf` returns null for someone it cannot name.
+ */
+export function assigneeLabel(
+  assigneeIds: ReadonlyArray<string>,
+  nameOf: (userId: string) => string | null,
+  options: { partlyUnassigned?: boolean } = {}
+): string | null {
+  if (assigneeIds.length === 0) return null;
+  const names = assigneeIds.map((id) => nameOf(id) ?? 'someone');
+  const who = names.length === 1 ? names[0]! : names.length === 2 ? `${names[0]} & ${names[1]}` : `${names.length} people`;
+  return options.partlyUnassigned ? `${who} + unclaimed` : who;
+}
+
+/** Shopping-mode "who" filter: everything, what I am getting, or mine plus what nobody claimed. */
+export type AssigneeFilter = 'all' | 'mine' | 'mine_unclaimed';
+
+export const UNCLAIMED_LABEL = 'Anyone';
+
+export function matchesAssigneeFilter(
+  line: Pick<MaterialLine, 'assigneeId'>,
+  filter: AssigneeFilter,
+  currentUserId: string | undefined
+): boolean {
+  if (filter === 'all') return true;
+  if (line.assigneeId && line.assigneeId === currentUserId) return true;
+  return filter === 'mine_unclaimed' && !line.assigneeId;
+}
+
+/** True when anyone on the list has claimed anything (the "who" controls stay hidden otherwise). */
+export function anyAssigned(lines: ReadonlyArray<Pick<MaterialLine, 'assigneeId'>>): boolean {
+  return lines.some((line) => Boolean(line.assigneeId));
+}
+
+/** Everyone who can see a project's lists, owner first: who a shopping item can be assigned to. */
+export function projectMembers(
+  project: Pick<Project, 'userId' | 'ownerEmail' | 'ownerDisplayName' | 'collaborators'> | null | undefined
+): Array<{ userId: string; name: string }> {
+  if (!project) return [];
+  const members = [
+    { userId: project.userId, name: project.ownerDisplayName || project.ownerEmail.split('@')[0] || 'Owner' },
+    ...project.collaborators.map((collaborator) => ({
+      userId: collaborator.userId,
+      name: collaborator.displayName || collaborator.email.split('@')[0] || 'Member',
+    })),
+  ];
+  const seen = new Set<string>();
+  return members.filter((member) => member.userId && !seen.has(member.userId) && seen.add(member.userId));
 }

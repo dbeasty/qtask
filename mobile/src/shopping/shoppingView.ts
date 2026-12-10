@@ -3,7 +3,17 @@
  * subtasks'), lay queued outbox changes over them, filter and group for display.
  */
 
-import { itemStatus, type ItemStatus, type MaterialLine, type MaterialLinePatch, type Subtask, type Task } from '@qtask/shared';
+import {
+  itemStatus,
+  matchesAssigneeFilter,
+  UNCLAIMED_LABEL,
+  type AssigneeFilter,
+  type ItemStatus,
+  type MaterialLine,
+  type MaterialLinePatch,
+  type Subtask,
+  type Task,
+} from '@qtask/shared';
 import type { OutboxOp } from './outbox';
 
 export interface ShoppingLine {
@@ -92,7 +102,24 @@ export function filterByStore(lines: ShoppingLine[], store: string | null): Shop
   return lines.filter((l) => l.line.store?.trim() === store);
 }
 
-export type GroupBy = 'category' | 'store';
+export function filterByAssignee(
+  lines: ShoppingLine[],
+  filter: AssigneeFilter,
+  currentUserId: string | undefined
+): ShoppingLine[] {
+  if (filter === 'all') return lines;
+  return lines.filter((l) => matchesAssigneeFilter(l.line, filter, currentUserId));
+}
+
+export type GroupBy = 'category' | 'store' | 'assignee';
+
+export interface GroupOptions {
+  currentUserId?: string;
+  /** Names an assignee for the `assignee` grouping. */
+  nameOf?: (userId: string) => string | null;
+}
+
+export const YOU_LABEL = 'You';
 
 export interface ShoppingSection {
   title: string;
@@ -108,8 +135,13 @@ export interface GroupedLines {
   setAside: ShoppingLine[];
 }
 
-export function groupLines(lines: ShoppingLine[], groupBy: GroupBy): GroupedLines {
+export function groupLines(lines: ShoppingLine[], groupBy: GroupBy, options: GroupOptions = {}): GroupedLines {
   const groups = new Map<string, ShoppingLine[]>();
+  const assigneeKey = (line: MaterialLine): string => {
+    if (!line.assigneeId) return UNCLAIMED_LABEL;
+    if (line.assigneeId === options.currentUserId) return YOU_LABEL;
+    return options.nameOf?.(line.assigneeId) ?? 'Someone else';
+  };
   const inCart: ShoppingLine[] = [];
   const setAside: ShoppingLine[] = [];
   for (const l of lines) {
@@ -117,14 +149,22 @@ export function groupLines(lines: ShoppingLine[], groupBy: GroupBy): GroupedLine
     if (status === 'purchased') inCart.push(l);
     else if (status !== 'needed') setAside.push(l);
     else {
-      const key = (groupBy === 'category' ? l.line.category : l.line.store)?.trim() || NO_GROUP;
+      const key =
+        groupBy === 'assignee'
+          ? assigneeKey(l.line)
+          : (groupBy === 'category' ? l.line.category : l.line.store)?.trim() || NO_GROUP;
       const group = groups.get(key);
       if (group) group.push(l);
       else groups.set(key, [l]);
     }
   }
+  // Fallback group last; by who, yours first and unclaimed last.
+  const last = groupBy === 'assignee' ? UNCLAIMED_LABEL : NO_GROUP;
+  const first = groupBy === 'assignee' ? YOU_LABEL : undefined;
   const needed = [...groups.entries()]
-    .sort(([a], [b]) => (a === NO_GROUP ? 1 : b === NO_GROUP ? -1 : a.localeCompare(b)))
+    .sort(([a], [b]) =>
+      a === first ? -1 : b === first ? 1 : a === last ? 1 : b === last ? -1 : a.localeCompare(b)
+    )
     .map(([title, data]) => ({ title, data }));
   return { needed, inCart, setAside };
 }
@@ -158,6 +198,8 @@ export interface EditValues {
   category: string;
   store: string;
   note: string;
+  /** '' = anyone; undefined = the editor did not offer the choice (leave it as it is). */
+  assigneeId?: string;
 }
 
 /** The PATCH body for an edit: only fields that changed; blank optional text clears it. */
@@ -170,6 +212,9 @@ export function editPatch(line: MaterialLine, values: EditValues): MaterialLineP
   for (const key of ['unit', 'category', 'store', 'note'] as const) {
     const next = values[key];
     if (next !== (line[key] ?? '')) patch[key] = next || null;
+  }
+  if (values.assigneeId !== undefined && values.assigneeId !== (line.assigneeId ?? '')) {
+    patch.assigneeId = values.assigneeId || null;
   }
   return patch;
 }
