@@ -20,8 +20,21 @@ import type {
   SyncTransport,
 } from '../types.js';
 import type { PeerLinkTransport, SyncPeerLink } from '../transport-contract.js';
+import {
+  BlobService,
+  syncBlobs,
+  type BlobGetRequest,
+  type BlobGetResponse,
+  type BlobNeedRequest,
+  type BlobNeedResponse,
+  type BlobPutRequest,
+  type BlobPutResponse,
+  type BlobStore,
+  type BlobSyncResult,
+  type BlobTransport,
+} from '../blobs.js';
 
-type Op = 'hello' | 'pull' | 'push';
+type Op = 'hello' | 'pull' | 'push' | 'blob.need' | 'blob.get' | 'blob.put';
 type Envelope =
   | { k: 'req'; id: number; op: Op; body: unknown }
   | { k: 'res'; id: number; body: unknown }
@@ -42,7 +55,7 @@ export class LinkClosedError extends Error {
   }
 }
 
-export class LinkRpc implements SyncTransport {
+export class LinkRpc implements SyncTransport, BlobTransport {
   readonly kind: string;
   private nextId = 1;
   private readonly pending = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void }>();
@@ -51,7 +64,16 @@ export class LinkRpc implements SyncTransport {
   constructor(
     private readonly link: SyncPeerLink,
     private readonly service: SyncServiceLike,
-    private readonly options: { timeoutMs?: number; onServed?: (op: Op) => void } = {}
+    private readonly options: {
+      timeoutMs?: number;
+      onServed?: (op: Op) => void;
+      /**
+       * Serves the peer's photo-byte requests (Phase 8b). Without it they are answered
+       * `unknown op`, as by a peer from before blobs. Make it with the link's kind, so a
+       * Bluetooth link serves thumbnails only.
+       */
+      blobs?: BlobService;
+    } = {}
   ) {
     this.kind = link.transport;
     link.onMessage((m) => this.receive(m));
@@ -66,6 +88,15 @@ export class LinkRpc implements SyncTransport {
   }
   push(req: PushRequest): Promise<PushResponse> {
     return this.call('push', req);
+  }
+  blobNeed(req: BlobNeedRequest): Promise<BlobNeedResponse> {
+    return this.call('blob.need', req);
+  }
+  blobGet(req: BlobGetRequest): Promise<BlobGetResponse> {
+    return this.call('blob.get', req);
+  }
+  blobPut(req: BlobPutRequest): Promise<BlobPutResponse> {
+    return this.call('blob.put', req);
   }
   async close(): Promise<void> {
     this.fail(new LinkClosedError('closed'));
@@ -134,6 +165,15 @@ export class LinkRpc implements SyncTransport {
         return this.service.pull(body as PullRequest);
       case 'push':
         return this.service.push(body as PushRequest);
+      case 'blob.need':
+      case 'blob.get':
+      case 'blob.put': {
+        const blobs = this.options.blobs;
+        if (!blobs) return Promise.reject(new Error(`unknown op ${op}`));
+        if (op === 'blob.need') return blobs.blobNeed(body as BlobNeedRequest);
+        if (op === 'blob.get') return blobs.blobGet(body as BlobGetRequest);
+        return blobs.blobPut(body as BlobPutRequest);
+      }
       default:
         return Promise.reject(new Error(`unknown op ${String(op)}`));
     }
@@ -178,6 +218,15 @@ export interface LanSyncOptions {
   service?: SyncServiceLike;
   /** Wraps the client side of each link before the engine uses it (same purpose as `service`). */
   wrapTransport?: (rpc: SyncTransport, link: SyncPeerLink) => SyncTransport;
+  /**
+   * This device's photo bytes (Phase 8b). Served to peers, and after each round the
+   * initiating end fetches what it lacks and pushes what the peer lacks, by sha256: full
+   * images and thumbnails over Wi-Fi, thumbnails only over Bluetooth. Paired peers are
+   * trusted, so no authorizer; bytes are still only stored for photos this device knows,
+   * after their hash and metadata are checked.
+   */
+  blobs?: BlobStore;
+  onBlobs?: (peerId: string, result: BlobSyncResult) => void;
 }
 
 /**
@@ -202,11 +251,13 @@ export class LanSyncCoordinator {
 
   start(): void {
     this.transport.onPeerUp((link) => {
+      const blobs = this.options.blobs;
       const rpc = new LinkRpc(link, this.options.service ?? this.engine.service(), {
+        ...(blobs ? { blobs: new BlobService(blobs, { kind: link.transport }) } : {}),
         onServed: (op) => {
           this.served.add(link.peerId);
-          // A peer pushed us changes: relay them to everyone else.
-          if (op === 'push') this.syncAllExcept(link.peerId);
+          // A peer pushed us changes (or photo bytes): relay them to everyone else.
+          if (op === 'push' || op === 'blob.put') this.syncAllExcept(link.peerId);
         },
       });
       this.rpcs.set(link.peerId, rpc);
@@ -277,6 +328,11 @@ export class LanSyncCoordinator {
             shareProgress: this.options.headersFirst !== false,
           });
           this.options.onResult?.(peerId, result);
+          const raw = this.rpcs.get(peerId);
+          if (this.options.blobs && raw) {
+            const blobs = await syncBlobs(this.options.blobs, raw);
+            this.options.onBlobs?.(peerId, blobs);
+          }
         } catch (e) {
           // A link that closed mid-round is expected churn, not a failure to report.
           if (!(e instanceof LinkClosedError)) this.options.onError?.(peerId, e as Error);

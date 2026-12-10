@@ -39,6 +39,16 @@ export class LocalObjectStorage implements ObjectStorage {
     }
   }
 
+  async has(key: string): Promise<boolean> {
+    const filePath = this.resolvePath(key);
+    try {
+      await fs.access(filePath);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   async delete(key: string): Promise<void> {
     const filePath = this.resolvePath(key);
     await Promise.all([

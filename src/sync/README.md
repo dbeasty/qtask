@@ -138,12 +138,23 @@ first sign-in.
 * `src/sync/ble/`: Bluetooth LE (Phase 4): a tunnel (X25519 + Ed25519 signatures from the existing pairing records + ChaCha20-Poly1305) over unpaired GATT links, a `BleTransport`, a `TransportSelector` that prefers Wi-Fi, a simulated radio and a JSON bridge to the Mac app's CoreBluetooth. `docs/sync-ble-transport.md`, measurements in `docs/perf/phase4.md`. **Never run on a real radio.**
 * `LanSyncCoordinator` (`lan/rpc.ts`) runs the engine over any `PeerLinkTransport`, including the selector; `shouldInitiate` lets only one end start the round on a scarce link.
 
+## Photo bytes (`blobs.ts`, shopping plan Phase 8b)
+
+`attachments` documents replicate like any other; their image bytes move by content hash
+after a round: `blobNeed` / `blobGet` / `blobPut` over `LinkRpc` (Wi-Fi: full and
+thumbnail; Bluetooth: thumbnails only), and `/api/sync/blobs/*` on the hub
+(`DeviceSyncClient({ blobs })`). `BlobStore` serves only live photos in the caller's
+readable scopes, checks the hash, sniffs the type and refuses bytes that stripping would
+change (they still carry metadata), stores only under documents that reference the hash, and
+keeps a bounded cache for bytes that overtake their document. Limits: the upload sizes,
+64 refs per request, 12 MB per answer.
+
 ## Files
 
 `clock.ts` HLC · `codec.ts` value encoding/hash · `policy.ts` what replicates ·
 `meta.ts` sync records · `tracker.ts` `SyncDataStore` · `merge.ts` three-way field
 merge · `keyed.ts` per-element merge of keyed arrays · `engine.ts` capture/apply/delta · `transport.ts` · `hub.ts` · `client.ts` ·
-`adopt.ts` · `derived.ts`.
+`adopt.ts` · `derived.ts` · `blobs.ts` photo bytes by sha256.
 
 ## Wiring
 

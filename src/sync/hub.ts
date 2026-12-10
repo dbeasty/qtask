@@ -13,6 +13,8 @@ import { Router, type Request, type Response } from 'express';
 import { decodeValue } from './codec.js';
 import { isReplicated, ownerOf, projectScope, userScope } from './policy.js';
 import { getHubEngine } from './runtime.js';
+import { BlobService, BlobStore } from './blobs.js';
+import type { SyncEngine } from './engine.js';
 import type { SyncDataStore } from './tracker.js';
 import type { SyncAuthorizer, WireDoc } from './types.js';
 import { roleAtLeast, type ProjectRole } from '../types/project.js';
@@ -209,6 +211,28 @@ export class HubAuthorizer implements SyncAuthorizer {
   }
 }
 
+/**
+ * The hub's photo bytes: its own object storage, the upload size limits. One per hub engine.
+ * Config and storage are loaded on first use, so importing the router stays free of them.
+ */
+const hubBlobStores = new WeakMap<SyncEngine, BlobStore>();
+export async function hubBlobStore(engine: SyncEngine): Promise<BlobStore> {
+  let blobs = hubBlobStores.get(engine);
+  if (!blobs) {
+    const { config } = await import('../config/index.js');
+    const { getObjectStorage } = await import('../services/storage/index.js');
+    blobs =
+      hubBlobStores.get(engine) ??
+      new BlobStore({
+        engine,
+        storage: () => getObjectStorage(),
+        limits: { maxFullBytes: config.attachments.maxPhotoBytes, maxThumbBytes: config.attachments.maxThumbBytes },
+      });
+    hubBlobStores.set(engine, blobs);
+  }
+  return blobs;
+}
+
 /** Express router for `/api/sync`. Mount behind `requireAuth`. */
 export function createSyncRouter(): Router {
   const router = Router();
@@ -261,6 +285,37 @@ export function createSyncRouter(): Router {
       next(error);
     }
   });
+
+  // Photo bytes (shopping plan Phase 8b): a reconnecting device fetches what it lacks and
+  // pushes what it captured offline. Served and stored only for attachments the caller may read.
+  async function blobServiceFor(req: Request, res: Response) {
+    const engine = getHubEngine();
+    if (!engine) {
+      res.status(503).json({ error: 'Sync is not enabled on this server' });
+      return undefined;
+    }
+    return new BlobService(await hubBlobStore(engine), { authorizer: new HubAuthorizer(engine.store, req.auth!.userId), kind: 'http' });
+  }
+
+  for (const op of ['need', 'get', 'put'] as const) {
+    router.post(`/blobs/${op}`, async (req, res, next) => {
+      try {
+        const service = await blobServiceFor(req, res);
+        if (!service) return;
+        const body = req.body ?? {};
+        const list = op === 'put' ? body.blobs : body.refs;
+        if (!Array.isArray(list)) {
+          res.status(400).json({ error: op === 'put' ? 'blobs is required' : 'refs is required' });
+          return;
+        }
+        if (op === 'need') res.json(await service.blobNeed({ refs: list }));
+        else if (op === 'get') res.json(await service.blobGet({ refs: list, maxBytes: typeof body.maxBytes === 'number' ? body.maxBytes : undefined }));
+        else res.json(await service.blobPut({ blobs: list }));
+      } catch (error) {
+        next(error);
+      }
+    });
+  }
 
   // Liveness for the device's "can I reach the hub" check; deliberately says nothing
   // about how much data the server holds.

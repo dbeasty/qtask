@@ -8,6 +8,8 @@ export interface ObjectStorage {
   put(key: string, body: Buffer, contentType: string): Promise<void>;
   /** The object, or null when there is none under `key`. */
   get(key: string): Promise<StoredObject | null>;
+  /** Whether an object is stored under `key`, without reading it. Optional: callers fall back to `get`. */
+  has?(key: string): Promise<boolean>;
   /** Removes the object. Removing a key that holds nothing is not an error. */
   delete(key: string): Promise<void>;
   /** Releases whatever connection the backend holds. Optional: local and S3 hold none to close. */

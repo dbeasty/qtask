@@ -156,6 +156,7 @@ export class AttachmentService {
         height: size?.height ?? Math.max(0, Math.round(input.height ?? 0)),
         bytes: photo.body.length,
         sha256: createHash('sha256').update(photo.body).digest('hex'),
+        thumbSha256: createHash('sha256').update(thumb ? thumb.body : photo.body).digest('hex'),
         ...(input.caption?.trim() ? { caption: input.caption.trim() } : {}),
         ...(input.takenAt ? { takenAt: input.takenAt } : {}),
         createdBy: userId,

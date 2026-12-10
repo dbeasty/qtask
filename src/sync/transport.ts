@@ -6,6 +6,15 @@
 
 import type { SyncService } from './engine.js';
 import type {
+  BlobGetRequest,
+  BlobGetResponse,
+  BlobNeedRequest,
+  BlobNeedResponse,
+  BlobPutRequest,
+  BlobPutResponse,
+  BlobTransport,
+} from './blobs.js';
+import type {
   HelloRequest,
   HelloResponse,
   PullRequest,
@@ -80,8 +89,8 @@ export interface HttpTransportOptions {
   timeoutMs?: number;
 }
 
-/** Talks to the cloud hub's `/api/sync` routes. */
-export class HttpSyncTransport implements SyncTransport {
+/** Talks to the cloud hub's `/api/sync` routes, documents and photo bytes. */
+export class HttpSyncTransport implements SyncTransport, BlobTransport {
   readonly kind = 'http';
   private readonly fetchImpl: typeof fetch;
 
@@ -120,5 +129,14 @@ export class HttpSyncTransport implements SyncTransport {
   }
   push(req: PushRequest): Promise<PushResponse> {
     return this.post('push', req);
+  }
+  blobNeed(req: BlobNeedRequest): Promise<BlobNeedResponse> {
+    return this.post('blobs/need', req);
+  }
+  blobGet(req: BlobGetRequest): Promise<BlobGetResponse> {
+    return this.post('blobs/get', req);
+  }
+  blobPut(req: BlobPutRequest): Promise<BlobPutResponse> {
+    return this.post('blobs/put', req);
   }
 }
