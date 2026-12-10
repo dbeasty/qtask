@@ -5,6 +5,24 @@ export type ProjectStatus = TaskStatus;
 export const COLLABORATOR_ROLES = ['editor', 'executor', 'viewer', 'manager'] as const;
 export type CollaboratorRole = (typeof COLLABORATOR_ROLES)[number];
 
+/**
+ * Who a project is shared with, as an intent (see shareMode in src/models/index.ts):
+ * 'household' follows your household as it changes, 'private' is just you,
+ * 'custom' is whoever you shared it with by hand — or whoever its parent is
+ * shared with, for a sub-project.
+ */
+export const SHARE_MODES = ['household', 'custom', 'private'] as const;
+export type ShareMode = (typeof SHARE_MODES)[number];
+
+export function isShareMode(value: unknown): value is ShareMode {
+  return typeof value === 'string' && (SHARE_MODES as readonly string[]).includes(value);
+}
+
+export interface HouseholdMember {
+  userId: string;
+  role: CollaboratorRole;
+}
+
 export const PROJECT_ROLES = ['owner', ...COLLABORATOR_ROLES] as const;
 export type ProjectRole = (typeof PROJECT_ROLES)[number];
 
@@ -96,6 +114,7 @@ export interface SerializedProject {
   progressShare?: number;
   hourlyRate?: number;
   trackingRollup?: ProjectTrackingRollup;
+  shareMode: ShareMode;
   role: ProjectRole;
   canEdit: boolean;
   canUpdateStatus: boolean;

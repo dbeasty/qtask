@@ -20,6 +20,7 @@ import { ProjectTasksList } from '../components/ProjectTasksList';
 import { CurrentProjectLabel } from '../components/CurrentProjectBar';
 import { HourlyRateDialog } from '../components/HourlyRateDialog';
 import { ProjectMembersDialog } from '../components/ProjectMembersDialog';
+import { DEFAULT_SHARE_CHOICE, ShareModeControl, type ShareChoice } from '../components/ShareModeControl';
 import { isLocalMode } from '../runtime';
 import { ProjectHierarchyTree } from '../components/ProjectHierarchyTree';
 import { ProjectRoleIndicator } from '../components/ProjectRoleIndicator';
@@ -48,6 +49,8 @@ interface ProjectsPageProps {
   editsDisabled?: boolean;
   /** Incremented by the shell (the Mac app's File > New Project) to open the new-project form. */
   newProjectRequest?: number;
+  /** Opens household settings (from the new-project form's sharing hint). */
+  onOpenHousehold?: () => void;
 }
 
 type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
@@ -75,6 +78,7 @@ export function ProjectsPage({
   onSessionRestoreConsumed,
   editsDisabled = false,
   newProjectRequest = 0,
+  onOpenHousehold,
 }: ProjectsPageProps) {
   const { user, updateProfile } = useAuth();
   const preferences = getUserPreferences(user);
@@ -90,6 +94,7 @@ export function ProjectsPage({
   const [creatingChildOf, setCreatingChildOf] = useState<string | null>(null);
   const [newName, setNewName] = useState('');
   const [newDescription, setNewDescription] = useState('');
+  const [newShare, setNewShare] = useState<ShareChoice>(DEFAULT_SHARE_CHOICE);
   const handledNewProjectRequestRef = useRef(newProjectRequest);
   useEffect(() => {
     if (newProjectRequest === handledNewProjectRequestRef.current) return;
@@ -98,6 +103,7 @@ export function ProjectsPage({
     setCreatingChildOf(null);
     setNewName('');
     setNewDescription('');
+    setNewShare(DEFAULT_SHARE_CHOICE);
   }, [newProjectRequest]);
   const [membersOpen, setMembersOpen] = useState(false);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
@@ -333,15 +339,28 @@ export function ProjectsPage({
     setSaving(true);
     setActionError(null);
     try {
+      // A sub-project is shared as its parent is; the choice only applies at the top.
+      // Households need the server's accounts, so a local (Mac app) store sends none.
+      const sharing =
+        parentId || isLocalMode()
+          ? {}
+          : {
+              shareMode: newShare.shareMode,
+              ...(newShare.shareMode === 'custom'
+                ? { collaborators: newShare.collaboratorIds.map((userId) => ({ userId })) }
+                : {}),
+            };
       const { project } = await createProject({
         name: trimmed,
         description: newDescription.trim() || undefined,
         parentId,
+        ...sharing,
       });
       setProjects((current) => [...current, project]);
       onActiveProjectChange(project._id);
       setNewName('');
       setNewDescription('');
+      setNewShare(DEFAULT_SHARE_CHOICE);
       setCreatingRoot(false);
       setCreatingChildOf(null);
     } catch (err) {
@@ -627,6 +646,7 @@ export function ProjectsPage({
                       setCreatingChildOf(null);
                       setNewName('');
                       setNewDescription('');
+                      setNewShare(DEFAULT_SHARE_CHOICE);
                     }}
                   >
                     {addProjectLabel}
@@ -645,6 +665,7 @@ export function ProjectsPage({
                       setCreatingRoot(false);
                       setNewName('');
                       setNewDescription('');
+                      setNewShare(DEFAULT_SHARE_CHOICE);
                     }}
                   >
                     {addSubProjectLabel}
@@ -698,6 +719,18 @@ export function ProjectsPage({
                     onChange={setNewDescription}
                     disabled={saving}
                   />
+                  {isLocalMode() ? null : creatingChildOf ? (
+                    <p className="muted share-mode-hint">
+                      Shared with the same people as the project it sits in.
+                    </p>
+                  ) : (
+                    <ShareModeControl
+                      value={newShare}
+                      onChange={setNewShare}
+                      disabled={saving}
+                      onOpenHousehold={onOpenHousehold}
+                    />
+                  )}
                   <div className="task-form-actions">
                     <button type="submit" className="primary-button" disabled={saving}>
                       Create project

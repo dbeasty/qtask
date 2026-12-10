@@ -53,6 +53,7 @@ import {
   type ProjectRole,
   type ProjectStatus,
   type SerializedCollaborator,
+  type ShareMode,
   type SerializedProject,
 } from '../types/project.js';
 import type { ShareContact } from '../types/user.js';
@@ -124,6 +125,7 @@ type LeanProject = {
     totalCost?: number;
     updatedAt?: Date;
   } | null;
+  shareMode?: ShareMode | null;
   collaborators?: Array<{ userId: string; role: CollaboratorRole }> | null;
   createdAt: Date;
   updatedAt: Date;
@@ -208,6 +210,9 @@ function buildSerializedProject(
             : new Date().toISOString(),
         }
       : undefined,
+    // Absent on projects stored before households existed, when sharing was always a
+    // per-project decision — which is what 'custom' means.
+    shareMode: project.shareMode ?? 'custom',
     role,
     canEdit: canEditProject(role),
     canUpdateStatus: canUpdateStatus(role),
@@ -272,6 +277,9 @@ export class ProjectService {
         ...deviceDefault,
         userId,
         name: DEFAULT_PROJECT_NAME,
+        // The default project catches tasks filed without one. It is not something
+        // you decided to share, so a household added later must not reach it.
+        shareMode: 'private',
         collaborators: [],
         parentId: null,
         sortOrder: 0,
@@ -515,15 +523,29 @@ export class ProjectService {
     return serializeProject(refreshed as LeanProject, userId);
   }
 
+  /**
+   * Collaborators come from one of three places:
+   *  - a parent: a sub-project belongs to its parent's tree, shared with exactly the
+   *    people the parent is. This wins whenever there is a parent — a project inside
+   *    a shared group belongs to that group, not to your household — and the result
+   *    is recorded as 'custom', since the household does not govern it;
+   *  - your household ('household', the default for a top-level project);
+   *  - the people named in `options.collaborators` ('custom'), or nobody ('private').
+   */
   async createProject(
     userId: string,
     name: string,
     description?: string,
     staging?: StagingContext,
-    parentId?: string | null
+    parentId?: string | null,
+    options?: {
+      shareMode?: ShareMode;
+      collaborators?: Array<{ userId: string; role: CollaboratorRole }>;
+    }
   ) {
     let ownerUserId = userId;
     let inheritedCollaborators: Array<{ userId: string; role: CollaboratorRole }> = [];
+    const shareMode: ShareMode = parentId ? 'custom' : (options?.shareMode ?? 'household');
 
     if (parentId) {
       if (staging) {
@@ -540,6 +562,13 @@ export class ProjectService {
         userId: c.userId,
         role: c.role as CollaboratorRole,
       }));
+    } else if (shareMode === 'household') {
+      inheritedCollaborators = await this.householdCollaborators(userId);
+    } else if (shareMode === 'custom') {
+      inheritedCollaborators = await this.consentedCollaborators(
+        userId,
+        options?.collaborators ?? []
+      );
     }
 
     if (staging) {
@@ -569,6 +598,7 @@ export class ProjectService {
       sortOrder,
       status: 'todo',
       percentComplete: 0,
+      shareMode,
       collaborators: inheritedCollaborators,
       staging: staging ? { ...staging, stagedAt: new Date() } : undefined,
     });
@@ -583,6 +613,50 @@ export class ProjectService {
 
     const refreshed = await projectDocs().findById(project._id);
     return serializeProject((refreshed ?? project) as LeanProject, userId);
+  }
+
+  /** Your household, as collaborator entries for a new project. */
+  private async householdCollaborators(
+    userId: string
+  ): Promise<Array<{ userId: string; role: CollaboratorRole }>> {
+    const owner = await userDocs().findById(userId, { select: 'household' });
+    return (owner?.household ?? [])
+      .filter((member) => member.userId !== userId && isCollaboratorRole(member.role))
+      .map((member) => ({ userId: member.userId, role: member.role as CollaboratorRole }));
+  }
+
+  /**
+   * The people a "choose people" project names, limited to those who have already
+   * consented to share with you (your share contacts: they accepted an invite from
+   * you, or collaborate on a project you own). Writing a stranger's id straight into
+   * collaborators would put a project in their account they never agreed to; anyone
+   * else is shared with afterwards through the invite flow, like any project.
+   */
+  private async consentedCollaborators(
+    userId: string,
+    requested: Array<{ userId: string; role: CollaboratorRole }>
+  ): Promise<Array<{ userId: string; role: CollaboratorRole }>> {
+    if (requested.length === 0) return [];
+    const contacts = new Set((await this.listShareContacts(userId)).map((c) => c.userId));
+    const seen = new Set<string>();
+    const result: Array<{ userId: string; role: CollaboratorRole }> = [];
+    for (const entry of requested) {
+      if (!entry || typeof entry.userId !== 'string' || seen.has(entry.userId)) continue;
+      if (entry.userId === userId) continue;
+      if (!contacts.has(entry.userId)) {
+        throw new HttpError(
+          400,
+          'You can only add people who have accepted an invite from you; invite anyone else after creating the project'
+        );
+      }
+      const role = entry.role ?? 'editor';
+      if (!isCollaboratorRole(role)) {
+        throw new HttpError(400, 'Invalid collaborator role');
+      }
+      seen.add(entry.userId);
+      result.push({ userId: entry.userId, role });
+    }
+    return result;
   }
 
   async moveProject(
@@ -618,6 +692,11 @@ export class ProjectService {
 
     project.parentId = newParentId;
     project.sortOrder = insertIndex;
+    // Under a parent, a project is shared as its parent is; the household no longer
+    // governs it, so a later household change must not reach into it.
+    if (newParentId && project.shareMode === 'household') {
+      project.shareMode = 'custom';
+    }
     await projectDocs().replaceOne({ _id: project._id }, project);
 
     await this.reconcileCollaboratorsAfterMove(projectId, previousParentId, newParentId);
@@ -1270,6 +1349,11 @@ export class ProjectService {
       project.collaborators = collaborators;
       await projectDocs().replaceOne({ _id: project._id }, project);
     }
+  }
+
+  /** The subtree-wide revoke, for a household removal (householdService). */
+  async revokeCollaboratorAccess(rootProjectId: string, collaboratorUserId: string): Promise<void> {
+    await this.removeCollaboratorFromTree(rootProjectId, collaboratorUserId);
   }
 
   private async removeCollaboratorFromTree(

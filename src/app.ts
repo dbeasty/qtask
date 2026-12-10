@@ -15,6 +15,7 @@ import { searchRouter } from './routes/search.js';
 import { shoppingRouter } from './routes/shopping.js';
 import { storesRouter } from './routes/stores.js';
 import { invitesRouter, invitePreviewHandler } from './routes/invites.js';
+import { householdRouter } from './routes/household.js';
 import { notificationsRouter } from './routes/notifications.js';
 import { feedbackRouter } from './routes/feedback.js';
 import { mcpKeysRouter } from './routes/mcpKeys.js';
@@ -180,6 +181,8 @@ export async function createApp(options?: { connect?: boolean; startWorker?: boo
     app.use('/oauth', authLimiter, oauthRouter);
     app.get('/api/invites/preview/:token', authLimiter, invitePreviewHandler);
     app.use('/api/invites', requireAuth, invitesRouter);
+    // Households are account-level sharing between users, which only exists online.
+    app.use('/api/household', requireAuth, householdRouter);
     app.use('/api/notifications', requireAuth, notificationsRouter);
     app.use('/api/feedback', requireAuth, feedbackRouter);
     app.use('/api/mcp-keys', requireAuth, mcpKeysRouter);
