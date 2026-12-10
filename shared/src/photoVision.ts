@@ -97,3 +97,77 @@ export function photoReadModesFor(
           : [];
   return order.filter((mode) => (mode === 'items' ? canItems : canPrices));
 }
+
+// ---------------------------------------------------------------------------------------------
+// Review-sheet drafts: what the user edits before applying (shared by web and mobile).
+
+export interface ItemDraft {
+  keep: boolean;
+  description: string;
+  quantity: string;
+  unit: string;
+  category?: string;
+}
+
+export interface PriceDraft {
+  keep: boolean;
+  lineId: string;
+  subtaskPath: string[];
+  description: string;
+  sourceText: string;
+  price: string;
+  current?: number;
+}
+
+/** A non-negative number typed by the user ("2", "2.5", "2,5"); undefined when empty or invalid. */
+export function parseDraftNumber(text: string): number | undefined {
+  const trimmed = text.trim().replace(/^[$€£]/, '').replace(',', '.');
+  if (!trimmed) return undefined;
+  const n = Number(trimmed);
+  return Number.isFinite(n) && n >= 0 ? n : undefined;
+}
+
+export function itemDrafts(proposal: ItemsProposal): ItemDraft[] {
+  return proposal.items.map((item) => ({
+    keep: true,
+    description: item.description,
+    quantity: item.quantity !== undefined ? String(item.quantity) : '',
+    unit: item.unit ?? '',
+    ...(item.category ? { category: item.category } : {}),
+  }));
+}
+
+export function priceDrafts(proposal: ReceiptProposal | ShelfTagProposal): PriceDraft[] {
+  return proposal.prices.map((price) => ({
+    keep: true,
+    lineId: price.lineId,
+    subtaskPath: price.subtaskPath,
+    description: price.description,
+    sourceText: price.sourceText,
+    price: price.actualUnitPrice.toFixed(2),
+    ...(price.currentActualUnitPrice !== undefined ? { current: price.currentActualUnitPrice } : {}),
+  }));
+}
+
+/** The ticked items with a description, as the apply endpoint takes them. */
+export function itemsToApply(drafts: ItemDraft[]): ProposedItem[] {
+  return drafts
+    .filter((draft) => draft.keep && draft.description.trim())
+    .map((draft) => {
+      const quantity = parseDraftNumber(draft.quantity);
+      return {
+        description: draft.description.trim(),
+        ...(quantity !== undefined && quantity > 0 ? { quantity } : {}),
+        ...(draft.unit.trim() ? { unit: draft.unit.trim() } : {}),
+        ...(draft.category ? { category: draft.category } : {}),
+      };
+    });
+}
+
+/** The ticked prices that are valid numbers, as the apply endpoint takes them. */
+export function pricesToApply(drafts: PriceDraft[]): Array<{ lineId: string; subtaskPath: string[]; actualUnitPrice: number }> {
+  return drafts.flatMap((draft) => {
+    const actualUnitPrice = draft.keep ? parseDraftNumber(draft.price) : undefined;
+    return actualUnitPrice === undefined ? [] : [{ lineId: draft.lineId, subtaskPath: draft.subtaskPath, actualUnitPrice }];
+  });
+}

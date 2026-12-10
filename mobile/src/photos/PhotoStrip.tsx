@@ -6,10 +6,13 @@
 import {
   addablePhotoRoles,
   canChangePhoto,
+  PHOTO_READ_LABELS,
   PHOTO_ROLE_LABELS,
   PHOTO_ROLES,
+  photoReadModesFor,
   photosOnNode,
   type Attachment,
+  type PhotoReadMode,
   type PhotoRole,
 } from '@qtask/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -18,7 +21,8 @@ import { Alert, Image, Modal, Pressable, ScrollView, StyleSheet, Text, Touchable
 import { useAuth } from '../auth/AuthContext';
 import { AuthedImage } from './AuthedImage';
 import { PhotoCaptureButton } from './PhotoCaptureButton';
-import { deleteAttachment, listAttachments } from './photoApi';
+import { deleteAttachment, listAttachments, photoVisionAvailable } from './photoApi';
+import { PhotoReadSheet } from './PhotoReadSheet';
 import { getPhotoOutbox, useOutboxEntries } from './photoOutbox';
 import { usePhotoAccess } from './usePhotoAccess';
 
@@ -37,6 +41,8 @@ export function PhotoStrip({ task, subtaskPath = [] }: Props) {
   const [uploadRole, setUploadRole] = useState<PhotoRole | null>(null);
   const [viewer, setViewer] = useState<{ photos: Attachment[]; index: number } | null>(null);
   const pending = useOutboxEntries(taskId);
+  const [reading, setReading] = useState<{ photo: Attachment; mode: PhotoReadMode } | null>(null);
+  const { data: visionOn = false } = useQuery({ queryKey: ['photoVision'], queryFn: photoVisionAvailable, staleTime: Infinity });
 
   const { data: photos = [] } = useQuery({
     queryKey: ['attachments', taskId],
@@ -70,6 +76,7 @@ export function PhotoStrip({ task, subtaskPath = [] }: Props) {
   if (nodePhotos.length === 0 && pending.length === 0 && !role) return null;
 
   const current = viewer ? viewer.photos[viewer.index] : undefined;
+  const readModes = current && visionOn ? photoReadModesFor(current.role, access) : [];
 
   return (
     <View style={styles.container}>
@@ -184,6 +191,16 @@ export function PhotoStrip({ task, subtaskPath = [] }: Props) {
                   <Text style={styles.viewerDelete}>Delete</Text>
                 </TouchableOpacity>
               )}
+              {readModes.map((mode) => (
+                <TouchableOpacity
+                  key={mode}
+                  onPress={() => setReading({ photo: current, mode })}
+                  accessibilityRole="button"
+                  accessibilityHint="Suggests changes from this photo; you review them before anything is saved"
+                >
+                  <Text style={styles.viewerRead}>{PHOTO_READ_LABELS[mode]}</Text>
+                </TouchableOpacity>
+              ))}
               <TouchableOpacity
                 disabled={viewer.index >= viewer.photos.length - 1}
                 onPress={() => setViewer({ ...viewer, index: viewer.index + 1 })}
@@ -192,6 +209,15 @@ export function PhotoStrip({ task, subtaskPath = [] }: Props) {
                 <Text style={[styles.viewerButton, viewer.index >= viewer.photos.length - 1 && styles.dim]}>›</Text>
               </TouchableOpacity>
             </View>
+            {reading && (
+              <PhotoReadSheet
+                photo={reading.photo}
+                mode={reading.mode}
+                subtaskPath={subtaskPath}
+                onApplied={() => void queryClient.invalidateQueries({ queryKey: ['task', taskId] })}
+                onClose={() => setReading(null)}
+              />
+            )}
           </View>
         )}
       </Modal>
@@ -220,6 +246,7 @@ const styles = StyleSheet.create({
   viewerImage: { flex: 1, width: '100%' },
   viewerBar: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 12,
     paddingHorizontal: 16,
@@ -230,5 +257,6 @@ const styles = StyleSheet.create({
   viewerButton: { color: '#fff', fontSize: 34, paddingHorizontal: 8 },
   viewerText: { color: '#fff', flex: 1, fontSize: 14 },
   viewerDelete: { color: '#ff8a80', fontWeight: '600' },
+  viewerRead: { color: '#93c5fd', fontWeight: '600', fontSize: 13 },
   dim: { opacity: 0.25 },
 });

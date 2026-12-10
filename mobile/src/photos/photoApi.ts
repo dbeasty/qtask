@@ -1,6 +1,6 @@
 /** Task photo routes (docs/Shopping_Plan.md §3.5). Bytes are behind auth: send the bearer token. */
 
-import type { Attachment, PhotoRole } from '@qtask/shared';
+import type { Attachment, PhotoProposal, PhotoReadMode, PhotoRole, ProposedItem } from '@qtask/shared';
 import { ApiError, resolveBaseUrl } from '../api/client';
 import { getStoredToken } from '../config/storage';
 
@@ -81,4 +81,43 @@ export async function deleteAttachment(id: string): Promise<void> {
 /** An <Image> source for an authenticated photo URL. */
 export async function authedImageSource(url: string): Promise<{ uri: string; headers: Record<string, string> }> {
   return { uri: `${await resolveBaseUrl()}${url}`, headers: await authHeaders() };
+}
+
+let visionAvailable: Promise<boolean> | null = null;
+
+/** Whether the server offers "Read this photo" (docs/Shopping_Plan.md §5.7); cached per app run. */
+export function photoVisionAvailable(): Promise<boolean> {
+  visionAvailable ??= send('/health')
+    .then((response) => response.json() as Promise<{ features?: { photoVision?: boolean } }>)
+    .then((health) => health.features?.photoVision === true)
+    .catch(() => {
+      visionAvailable = null;
+      return false;
+    });
+  return visionAvailable;
+}
+
+const json = { 'Content-Type': 'application/json' };
+
+/** The vision model's reading of a photo: a proposal only, nothing is written. */
+export async function readPhoto(id: string, mode: PhotoReadMode): Promise<PhotoProposal> {
+  const body = await parse<{ proposal: PhotoProposal }>(
+    await send(`/api/attachments/${encodeURIComponent(id)}/read`, { method: 'POST', headers: json, body: JSON.stringify({ mode }) })
+  );
+  return body.proposal;
+}
+
+export async function applyPhotoItems(id: string, input: { subtaskPath?: string[]; items: ProposedItem[] }): Promise<{ added: number }> {
+  return parse(
+    await send(`/api/attachments/${encodeURIComponent(id)}/read/apply-items`, { method: 'POST', headers: json, body: JSON.stringify(input) })
+  );
+}
+
+export async function applyPhotoPrices(
+  id: string,
+  input: { prices: Array<{ lineId: string; subtaskPath: string[]; actualUnitPrice: number }> }
+): Promise<{ updated: number }> {
+  return parse(
+    await send(`/api/attachments/${encodeURIComponent(id)}/read/apply-prices`, { method: 'POST', headers: json, body: JSON.stringify(input) })
+  );
 }

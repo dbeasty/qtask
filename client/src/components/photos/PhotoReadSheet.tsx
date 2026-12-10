@@ -6,7 +6,19 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { applyPhotoItems, applyPhotoPrices, readPhoto } from '../../api/photoVision';
-import { PHOTO_READ_LABELS, type Attachment, type PhotoProposal, type PhotoReadMode, type Task } from '../../types';
+import {
+  itemDrafts,
+  itemsToApply,
+  PHOTO_READ_LABELS,
+  priceDrafts,
+  pricesToApply,
+  type Attachment,
+  type ItemDraft,
+  type PhotoProposal,
+  type PhotoReadMode,
+  type PriceDraft,
+  type Task,
+} from '../../types';
 
 interface Props {
   photo: Attachment;
@@ -17,37 +29,14 @@ interface Props {
   onClose: () => void;
 }
 
-interface ItemRow {
-  keep: boolean;
-  description: string;
-  quantity: string;
-  unit: string;
-  category?: string;
-}
-
-interface PriceRow {
-  keep: boolean;
-  lineId: string;
-  subtaskPath: string[];
-  description: string;
-  sourceText: string;
-  price: string;
-  current?: number;
-}
-
 function money(value: number): string {
   return value.toFixed(2);
 }
 
-function parseNumber(text: string): number | undefined {
-  const n = Number(text.replace(',', '.').trim());
-  return text.trim() !== '' && Number.isFinite(n) && n >= 0 ? n : undefined;
-}
-
 export function PhotoReadSheet({ photo, mode, subtaskPath, onApplied, onClose }: Props) {
   const [proposal, setProposal] = useState<PhotoProposal | null>(null);
-  const [items, setItems] = useState<ItemRow[]>([]);
-  const [prices, setPrices] = useState<PriceRow[]>([]);
+  const [items, setItems] = useState<ItemDraft[]>([]);
+  const [prices, setPrices] = useState<PriceDraft[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -57,29 +46,8 @@ export function PhotoReadSheet({ photo, mode, subtaskPath, onApplied, onClose }:
       .then((result) => {
         if (cancelled) return;
         setProposal(result);
-        if (result.mode === 'items') {
-          setItems(
-            result.items.map((item) => ({
-              keep: true,
-              description: item.description,
-              quantity: item.quantity !== undefined ? String(item.quantity) : '',
-              unit: item.unit ?? '',
-              category: item.category,
-            }))
-          );
-        } else {
-          setPrices(
-            result.prices.map((price) => ({
-              keep: true,
-              lineId: price.lineId,
-              subtaskPath: price.subtaskPath,
-              description: price.description,
-              sourceText: price.sourceText,
-              price: money(price.actualUnitPrice),
-              current: price.currentActualUnitPrice,
-            }))
-          );
-        }
+        if (result.mode === 'items') setItems(itemDrafts(result));
+        else setPrices(priceDrafts(result));
       })
       .catch((err: unknown) => {
         if (!cancelled) setError(err instanceof Error ? err.message : 'Could not read the photo');
@@ -100,38 +68,19 @@ export function PhotoReadSheet({ photo, mode, subtaskPath, onApplied, onClose }:
     return () => window.removeEventListener('keydown', onKey, true);
   }, [busy, onClose]);
 
-  const keptItems = items.filter((row) => row.keep && row.description.trim());
-  const keptPrices = prices.filter((row) => row.keep && parseNumber(row.price) !== undefined);
+  const keptItems = itemsToApply(items);
+  const keptPrices = pricesToApply(prices);
   const count = mode === 'items' ? keptItems.length : keptPrices.length;
 
   const apply = async () => {
     setBusy(true);
     setError(null);
     try {
-      if (mode === 'items') {
-        const result = await applyPhotoItems(photo._id, {
-          subtaskPath,
-          items: keptItems.map((row) => {
-            const quantity = parseNumber(row.quantity);
-            return {
-              description: row.description.trim(),
-              ...(quantity && quantity > 0 ? { quantity } : {}),
-              ...(row.unit.trim() ? { unit: row.unit.trim() } : {}),
-              ...(row.category ? { category: row.category } : {}),
-            };
-          }),
-        });
-        onApplied(result.task);
-      } else {
-        const result = await applyPhotoPrices(photo._id, {
-          prices: keptPrices.map((row) => ({
-            lineId: row.lineId,
-            subtaskPath: row.subtaskPath,
-            actualUnitPrice: parseNumber(row.price)!,
-          })),
-        });
-        onApplied(result.task);
-      }
+      const result =
+        mode === 'items'
+          ? await applyPhotoItems(photo._id, { subtaskPath, items: keptItems })
+          : await applyPhotoPrices(photo._id, { prices: keptPrices });
+      onApplied(result.task);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not apply');
@@ -140,9 +89,9 @@ export function PhotoReadSheet({ photo, mode, subtaskPath, onApplied, onClose }:
     }
   };
 
-  const setItem = (index: number, patch: Partial<ItemRow>) =>
+  const setItem = (index: number, patch: Partial<ItemDraft>) =>
     setItems((rows) => rows.map((row, i) => (i === index ? { ...row, ...patch } : row)));
-  const setPrice = (index: number, patch: Partial<PriceRow>) =>
+  const setPrice = (index: number, patch: Partial<PriceDraft>) =>
     setPrices((rows) => rows.map((row, i) => (i === index ? { ...row, ...patch } : row)));
 
   return createPortal(
