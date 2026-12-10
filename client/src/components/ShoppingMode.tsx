@@ -1,12 +1,44 @@
-import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent } from 'react';
 import {
   addMaterialItem,
+  addShoppingStaples,
   deleteMaterialItem,
+  dismissShoppingSuggestion,
   finishShoppingTrip,
+  getShoppingContext,
+  getStoreLocations,
+  resolveShoppingStore,
+  saveStoreLocation,
+  setShoppingStaples,
+  setStoreHere,
   updateMaterialItem,
+  updateStore,
 } from '../api/client';
-import type { Attachment, ItemStatus, MaterialLine, MaterialLineInput, Project, Task } from '../types';
-import { itemStatus, parseShoppingList, shoppingTotals } from '../types';
+import type {
+  Attachment,
+  CadenceSuggestion,
+  ItemStatus,
+  MaterialLine,
+  MaterialLineInput,
+  Project,
+  ShoppingContext,
+  ShoppingStaple,
+  Store,
+  StoreLocation,
+  StoreLocationInput,
+  Task,
+} from '../types';
+import {
+  formatLocation,
+  groupForStore,
+  indexLocations,
+  isItemSatisfied,
+  itemKeyOf,
+  itemStatus,
+  parseShoppingList,
+  sameStoreName,
+  shoppingTotals,
+} from '../types';
 import { formatMoney } from '../utils/costRollup';
 import {
   formatQuantity,
@@ -17,9 +49,29 @@ import {
 } from '../utils/shopping';
 import { findSubtaskByPath } from '../utils/taskTree';
 import { LinePhotoThumb, PhotoCaptureButton, useTaskPhotos } from './photos';
+import { StaplesPanel, SuggestionsPanel, WalkingOrderEditor, WhereWasItForm } from './ShoppingStoreExtras';
 
 const GROUP_BY_KEY = 'qtask.shopping.groupBy';
 const ASK_PRICE_KEY = 'qtask.shopping.askPrice';
+const ASK_WHERE_KEY = 'qtask.shopping.askWhere';
+const STORE_KEY = 'qtask.shopping.store.';
+
+function readLocal(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeLocal(key: string, value: string | null) {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+  } catch {
+    // Private mode / storage blocked: preferences just are not remembered.
+  }
+}
 const LONG_PRESS_MS = 500;
 
 const STATUS_LABELS: Record<ItemStatus, string> = {
@@ -100,7 +152,14 @@ export function ShoppingMode({
   );
 
   const [groupBy, setGroupBy] = useState<ShoppingGroupBy>(readGroupBy);
-  const [storeFilter, setStoreFilter] = useState<string>('');
+  const [storeFilter, setStoreFilter] = useState<string>(() => readLocal(`${STORE_KEY}${task._id}`) ?? '');
+  const [askWhere, setAskWhere] = useState(() => readLocal(ASK_WHERE_KEY) !== 'false');
+  const [context, setContext] = useState<ShoppingContext | null>(null);
+  const [locations, setLocations] = useState<Map<string, StoreLocation>>(new Map());
+  const [wherePrompt, setWherePrompt] = useState<string | null>(null);
+  const [walkOpen, setWalkOpen] = useState(false);
+  const [newStore, setNewStore] = useState<string | null>(null);
+  const [extrasBusy, setExtrasBusy] = useState(false);
   const [askPrice, setAskPrice] = useState(() => localStorage.getItem(ASK_PRICE_KEY) === 'true');
   const [overrides, setOverrides] = useState<Record<string, { seq: number; patch: Partial<MaterialLine> }>>({});
   const [pricePrompt, setPricePrompt] = useState<{ lineId: string; value: string } | null>(null);
@@ -126,6 +185,46 @@ export function ShoppingMode({
   useEffect(() => {
     localStorage.setItem(ASK_PRICE_KEY, String(askPrice));
   }, [askPrice]);
+  useEffect(() => {
+    writeLocal(ASK_WHERE_KEY, String(askWhere));
+  }, [askWhere]);
+  useEffect(() => {
+    writeLocal(`${STORE_KEY}${task._id}`, storeFilter || null);
+  }, [storeFilter, task._id]);
+
+  const pathKey = path.join(',');
+  const loadContext = useCallback(async () => {
+    try {
+      setContext(await getShoppingContext(task._id, pathKey ? pathKey.split(',') : []));
+    } catch {
+      // Stores and suggestions are extras: the list works without them (e.g. an older server).
+      setContext(null);
+    }
+  }, [task._id, pathKey]);
+  useEffect(() => {
+    void loadContext();
+  }, [loadContext]);
+
+  /** The Store record behind the chosen store name, if there is one. */
+  const activeStore: Store | null = useMemo(
+    () => (storeFilter ? context?.stores.find((store) => sameStoreName(store.name, storeFilter)) ?? null : null),
+    [context, storeFilter]
+  );
+  const activeStoreId = activeStore?._id ?? null;
+  useEffect(() => {
+    setLocations(new Map());
+    setWalkOpen(false);
+    if (!activeStoreId) return;
+    let cancelled = false;
+    getStoreLocations(activeStoreId)
+      .then(({ locations: found }) => {
+        if (!cancelled) setLocations(indexLocations(found));
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [activeStoreId]);
   useEffect(() => () => {
     if (longPressRef.current) clearTimeout(longPressRef.current);
   }, []);
@@ -139,11 +238,36 @@ export function ShoppingMode({
     [serverLines, overrides]
   );
 
-  const stores = useMemo(() => listStores(lines), [lines]);
-  const { groups, inCart } = useMemo(
+  const stores = useMemo(() => {
+    const names = listStores(lines);
+    for (const store of context?.stores ?? []) {
+      if (!names.some((name) => sameStoreName(name, store.name))) names.push(store.name);
+    }
+    return names.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+  }, [lines, context]);
+  const { groups: plainGroups, inCart } = useMemo(
     () => groupShoppingLines(lines, groupBy, storeFilter || null),
     [lines, groupBy, storeFilter]
   );
+  // At a known store, by category: walk the store's order, unknown spots last in "Find".
+  const walking = Boolean(activeStore) && groupBy === 'category';
+  const groups = useMemo(() => {
+    if (!walking || !activeStore) return plainGroups.map((group) => ({ ...group, find: false }));
+    const needed = plainGroups.flatMap((group) => group.lines);
+    return groupForStore(needed, (line) => line, { categoryOrder: activeStore.categoryOrder, locations }).map((group) => ({
+      key: group.key,
+      label: group.label,
+      lines: group.items,
+      find: group.find,
+    }));
+  }, [walking, activeStore, plainGroups, locations]);
+  const neededLines = useMemo(() => lines.filter((line) => !isItemSatisfied(line)), [lines]);
+  const neededKeys = useMemo(() => new Set(neededLines.map((line) => itemKeyOf(line.description))), [neededLines]);
+  const suggestions = useMemo(
+    () => (context?.suggestions ?? []).filter((suggestion) => !neededKeys.has(suggestion.itemKey)),
+    [context, neededKeys]
+  );
+  const canUseStores = Boolean(context?.canUseStores) && canCheck;
   const totals = useMemo(() => shoppingTotals(lines), [lines]);
   const showMoney = lines.some((line) => (line.unitPrice ?? 0) > 0 || (line.actualUnitPrice ?? 0) > 0);
   const tripReady = lines.some((line) => {
@@ -188,8 +312,161 @@ export function ShoppingMode({
     if (status === 'purchased') {
       optimistic.purchasedBy = currentUserId;
       optimistic.purchasedAt = new Date().toISOString();
+      // "Where was it?" — one optional tap, only when this store has no spot for it yet.
+      if (askWhere && activeStore && canUseStores && line._id && !locations.has(itemKeyOf(line.description))) {
+        setWherePrompt(line._id);
+      }
+    } else if (wherePrompt === line._id) {
+      setWherePrompt(null);
     }
     void changeLine(line, patch, optimistic);
+  };
+
+  const saveLocation = async (input: StoreLocationInput) => {
+    if (!activeStore) return;
+    setError(null);
+    try {
+      const { location } = await saveStoreLocation(activeStore._id, input);
+      setLocations((current) => new Map(current).set(location.itemKey, location));
+      setWherePrompt(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save where it was');
+    }
+  };
+
+  const chooseStore = (value: string) => {
+    if (value === '__new__') {
+      setNewStore('');
+      return;
+    }
+    setNewStore(null);
+    setWherePrompt(null);
+    setStoreFilter(value);
+  };
+
+  const createStore = async (event: FormEvent) => {
+    event.preventDefault();
+    const name = newStore?.trim();
+    if (!name) return;
+    setExtrasBusy(true);
+    setError(null);
+    try {
+      const { store } = await resolveShoppingStore(task._id, name);
+      setContext((current) =>
+        current && !current.stores.some((other) => other._id === store._id)
+          ? { ...current, stores: [...current.stores, store] }
+          : current
+      );
+      setStoreFilter(store.name);
+      setNewStore(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not add the store');
+    } finally {
+      setExtrasBusy(false);
+    }
+  };
+
+  const replaceStore = (store: Store) =>
+    setContext((current) =>
+      current ? { ...current, stores: current.stores.map((other) => (other._id === store._id ? store : other)) } : current
+    );
+
+  const markHere = () => {
+    if (!activeStore) return;
+    if (!('geolocation' in navigator)) {
+      setError('This browser cannot tell where you are');
+      return;
+    }
+    setExtrasBusy(true);
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        // The one time a position leaves the device: saved on the store, on request.
+        setStoreHere(activeStore._id, {
+          lat: position.coords.latitude,
+          lng: position.coords.longitude,
+          accuracy: position.coords.accuracy,
+        })
+          .then(({ store }) => {
+            replaceStore(store);
+            setNotice(`Saved where ${store.name} is.`);
+          })
+          .catch((err) => setError(err instanceof Error ? err.message : 'Could not save the position'))
+          .finally(() => setExtrasBusy(false));
+      },
+      () => {
+        setError('Location permission was not given');
+        setExtrasBusy(false);
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }
+    );
+  };
+
+  const saveWalkingOrder = async (order: string[] | null) => {
+    if (!activeStore) return;
+    setError(null);
+    try {
+      const { store } = await updateStore(activeStore._id, { categoryOrder: order });
+      replaceStore(store);
+      setWalkOpen(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save the walking order');
+    }
+  };
+
+  const addSuggestion = async (suggestion: CadenceSuggestion) => {
+    setError(null);
+    try {
+      const { task: saved } = await addMaterialItem(
+        task._id,
+        {
+          description: suggestion.description,
+          quantity: suggestion.quantity,
+          ...(suggestion.unit ? { unit: suggestion.unit } : {}),
+        },
+        path
+      );
+      onTaskChange(saved);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not add item');
+    }
+  };
+
+  const dismissSuggestion = async (suggestion: CadenceSuggestion) => {
+    setContext((current) =>
+      current ? { ...current, suggestions: current.suggestions.filter((other) => other.itemKey !== suggestion.itemKey) } : current
+    );
+    try {
+      await dismissShoppingSuggestion(task._id, suggestion.description);
+    } catch {
+      // Shown again next time; nothing to tell the shopper.
+    }
+  };
+
+  const addStaples = async (ids?: string[]) => {
+    setExtrasBusy(true);
+    setError(null);
+    try {
+      const { task: saved, added } = await addShoppingStaples(task._id, ids, path);
+      onTaskChange(saved);
+      setNotice(`Added ${added.length} usual item${added.length === 1 ? '' : 's'}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not add the usual items');
+    } finally {
+      setExtrasBusy(false);
+    }
+  };
+
+  const saveStaples = async (next: Array<Omit<ShoppingStaple, '_id'> & { _id?: string }>) => {
+    setExtrasBusy(true);
+    setError(null);
+    try {
+      const { staples } = await setShoppingStaples(task._id, next);
+      setContext((current) => (current ? { ...current, staples } : current));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save the usual items');
+    } finally {
+      setExtrasBusy(false);
+    }
   };
 
   const handleCheck = (line: MaterialLine) => {
@@ -326,7 +603,7 @@ export function ShoppingMode({
     setFinishBusy(true);
     setError(null);
     try {
-      const { task: saved, trip } = await finishShoppingTrip(
+      const { task: saved, trip, store: learned } = await finishShoppingTrip(
         task._id,
         { store: finishing.store.trim() || null },
         path
@@ -334,6 +611,21 @@ export function ShoppingMode({
       onTaskChange(saved);
       setFinishing(null);
       setCartOpen(false);
+      setWherePrompt(null);
+      if (learned) {
+        // A first trip at a store creates it; every trip teaches it the walking order.
+        setContext((current) =>
+          current
+            ? {
+                ...current,
+                stores: current.stores.some((other) => other._id === learned._id)
+                  ? current.stores.map((other) => (other._id === learned._id ? learned : other))
+                  : [...current.stores, learned],
+              }
+            : current
+        );
+      }
+      void loadContext();
       const count = trip.items.length;
       setNotice(
         `Trip saved: ${count} item${count === 1 ? '' : 's'}${trip.total > 0 ? `, ${formatMoney(trip.total)}` : ''}${trip.store ? ` at ${trip.store}` : ''}.`
@@ -359,7 +651,14 @@ export function ShoppingMode({
     }
     const adder = memberName(line.addedBy, project, currentUserId);
     if (adder && adder !== 'you') parts.push(`added by ${adder}`);
-    return parts.length > 0 ? <span className="shopping-item-meta">{parts.join(' · ')}</span> : null;
+    const spot = activeStore ? formatLocation(locations.get(itemKeyOf(line.description))) : '';
+    if (!spot && parts.length === 0) return null;
+    return (
+      <>
+        {spot && <span className="shopping-item-location">📍 {spot}</span>}
+        {parts.length > 0 && <span className="shopping-item-meta">{parts.join(' · ')}</span>}
+      </>
+    );
   };
 
   const renderPrice = (line: MaterialLine) => {
@@ -371,6 +670,8 @@ export function ShoppingMode({
     if (!price) return <span className="shopping-item-price" />;
     return <span className="shopping-item-price">{formatMoney(quantity * price)}</span>;
   };
+
+  const wherePromptLine = wherePrompt ? lines.find((line) => line._id === wherePrompt) : undefined;
 
   const renderLine = (line: MaterialLine) => {
     const lineId = line._id ?? '';
@@ -486,6 +787,18 @@ export function ShoppingMode({
                 onError={setError}
               />
             )}
+            {canUseStores && activeStore && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenuLineId(null);
+                  setWherePrompt(lineId);
+                }}
+              >
+                {locations.has(itemKeyOf(line.description)) ? 'Change where it is' : `Where is it at ${activeStore.name}?`}
+              </button>
+            )}
             {canCheck && status !== 'on_hand' && (
               <button type="button" role="menuitem" onClick={() => setStatus(line, 'on_hand')}>
                 Have it already
@@ -586,17 +899,27 @@ export function ShoppingMode({
             <option value="none">List order</option>
           </select>
         </label>
-        {stores.length > 0 && (
+        {(stores.length > 0 || canUseStores) && (
           <label>
             <span>Store</span>
-            <select value={storeFilter} onChange={(event) => setStoreFilter(event.target.value)}>
+            <select
+              value={newStore !== null ? '__new__' : stores.find((store) => sameStoreName(store, storeFilter)) ?? storeFilter}
+              onChange={(event) => chooseStore(event.target.value)}
+            >
               <option value="">All stores</option>
               {stores.map((store) => (
                 <option key={store} value={store}>
-                  Only {store}
+                  At {store}
                 </option>
               ))}
+              {canUseStores && <option value="__new__">+ New store…</option>}
             </select>
+          </label>
+        )}
+        {canCheck && activeStore && canUseStores && (
+          <label className="shopping-mode-toggle">
+            <input type="checkbox" checked={askWhere} onChange={(event) => setAskWhere(event.target.checked)} />
+            <span>Ask where it was</span>
           </label>
         )}
         {canCheck && (
@@ -606,6 +929,57 @@ export function ShoppingMode({
           </label>
         )}
       </div>
+      {newStore !== null && (
+        <form className="shopping-new-store" onSubmit={(event) => void createStore(event)}>
+          <input
+            value={newStore}
+            autoFocus
+            placeholder="Store name, e.g. Home Depot — Main St"
+            aria-label="New store name"
+            onChange={(event) => setNewStore(event.target.value)}
+          />
+          <button type="submit" className="primary-button" disabled={extrasBusy || !newStore.trim()}>
+            Add store
+          </button>
+          <button type="button" className="secondary-button" onClick={() => setNewStore(null)}>
+            Cancel
+          </button>
+        </form>
+      )}
+
+      {activeStore && (
+        <div className="shopping-store-bar">
+          <span className="shopping-store-name">
+            {walking ? 'Walking order' : 'Shopping'} at <strong>{activeStore.name}</strong>
+            {activeStore.geo && <span className="muted"> · 📍 location saved</span>}
+          </span>
+          {canUseStores && (
+            <button type="button" className="secondary-button" disabled={extrasBusy} onClick={markHere}>
+              I’m here now
+            </button>
+          )}
+          {context?.canManageStores && groupBy === 'category' && (
+            <button
+              type="button"
+              className="secondary-button"
+              aria-expanded={walkOpen}
+              onClick={() => setWalkOpen((open) => !open)}
+            >
+              Walking order
+            </button>
+          )}
+        </div>
+      )}
+      {walkOpen && activeStore && (
+        <WalkingOrderEditor
+          key={activeStore._id + activeStore.updatedAt}
+          store={activeStore}
+          listCategories={lines.map((line) => line.category)}
+          onSave={saveWalkingOrder}
+          onClose={() => setWalkOpen(false)}
+        />
+      )}
+
       <datalist id="shopping-store-options">
         {stores.map((store) => (
           <option key={store} value={store} />
@@ -630,7 +1004,33 @@ export function ShoppingMode({
       )}
 
       {error && <p className="error-banner" role="alert">{error}</p>}
+      {canEdit && <SuggestionsPanel suggestions={suggestions} onAdd={(s) => void addSuggestion(s)} onDismiss={(s) => void dismissSuggestion(s)} />}
+      {context && (context.staples.length > 0 || context.canEditStaples) && (
+        <StaplesPanel
+          staples={context.staples}
+          neededLines={neededLines}
+          onList={neededKeys}
+          canEdit={context.canEditStaples && canEdit}
+          busy={extrasBusy}
+          onAdd={(ids) => void addStaples(ids)}
+          onSave={(next) => void saveStaples(next)}
+        />
+      )}
       {notice && <p className="shopping-mode-notice" role="status">{notice}</p>}
+
+      {/* Above the list, not in the row: a checked-off row moves into the collapsed "In cart" group. */}
+      {wherePromptLine && activeStore && (
+        <WhereWasItForm
+          line={wherePromptLine}
+          store={activeStore}
+          existing={locations.get(itemKeyOf(wherePromptLine.description))}
+          taskId={task._id}
+          subtaskPath={photoPath}
+          onSave={saveLocation}
+          onSkip={() => setWherePrompt(null)}
+          onError={setError}
+        />
+      )}
 
       <div className="shopping-mode-totals" aria-live="polite">
         <span>
@@ -657,8 +1057,13 @@ export function ShoppingMode({
         <>
           {groups.length === 0 && <p className="muted shopping-mode-empty">Everything is in the cart.</p>}
           {groups.map((group) => (
-            <div key={group.key} className="shopping-group">
-              {group.label && <h4 className="shopping-group-title">{group.label}</h4>}
+            <div key={group.key} className={`shopping-group${group.find ? ' shopping-group-find' : ''}`}>
+              {group.label && (
+                <h4 className="shopping-group-title">
+                  {group.label}
+                  {group.find && <span className="shopping-group-hint"> · no spot remembered at {activeStore?.name}</span>}
+                </h4>
+              )}
               <ul className="shopping-items">{group.lines.map(renderLine)}</ul>
             </div>
           ))}

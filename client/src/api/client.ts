@@ -585,7 +585,7 @@ export async function addMaterialItem(
     unitPrice?: number;
   },
   path: string[] = []
-): Promise<{ task: import('../types').Task; lineId: string }> {
+): Promise<{ task: import('../types').Task; lineId: string; prefilled?: string[] }> {
   return request(`/api/tasks/${taskId}/materials${subtaskPathQuery(path)}`, {
     method: 'POST',
     body: JSON.stringify(body),
@@ -618,7 +618,7 @@ export async function finishShoppingTrip(
   taskId: string,
   body: { store?: string | null } = {},
   path: string[] = []
-): Promise<{ task: import('../types').Task; trip: import('../types').ShoppingTrip }> {
+): Promise<{ task: import('../types').Task; trip: import('../types').ShoppingTrip; store?: import('../types').Store | null }> {
   return request(`/api/tasks/${taskId}/shopping/finish-trip${subtaskPathQuery(path)}`, {
     method: 'POST',
     body: JSON.stringify(body),
@@ -636,6 +636,71 @@ export async function convertStepsToShoppingItems(
     method: 'POST',
     body: JSON.stringify(body),
   });
+}
+
+/** Shopping mode's stores, suggestions and usual items (Phases 4 and 7). */
+export async function getShoppingContext(
+  taskId: string,
+  path: string[] = []
+): Promise<import('../types').ShoppingContext> {
+  return request(`/api/tasks/${taskId}/shopping/context${subtaskPathQuery(path)}`);
+}
+
+/** The list's store by name, created on first use. */
+export async function resolveShoppingStore(
+  taskId: string,
+  name: string
+): Promise<{ store: import('../types').Store; created: boolean }> {
+  return request(`/api/tasks/${taskId}/shopping/stores`, { method: 'POST', body: JSON.stringify({ name }) });
+}
+
+export async function updateStore(
+  storeId: string,
+  body: { name?: string; address?: string | null; notes?: string | null; categoryOrder?: string[] | null }
+): Promise<{ store: import('../types').Store }> {
+  return request(`/api/stores/${storeId}`, { method: 'PATCH', body: JSON.stringify(body) });
+}
+
+export async function setStoreHere(
+  storeId: string,
+  position: { lat: number; lng: number; accuracy?: number } | null
+): Promise<{ store: import('../types').Store }> {
+  return position
+    ? request(`/api/stores/${storeId}/here`, { method: 'PUT', body: JSON.stringify(position) })
+    : request(`/api/stores/${storeId}/here`, { method: 'DELETE' });
+}
+
+export async function getStoreLocations(storeId: string): Promise<{ locations: import('../types').StoreLocation[] }> {
+  return request(`/api/stores/${storeId}/locations`);
+}
+
+export async function saveStoreLocation(
+  storeId: string,
+  body: import('../types').StoreLocationInput
+): Promise<{ location: import('../types').StoreLocation }> {
+  return request(`/api/stores/${storeId}/locations`, { method: 'PUT', body: JSON.stringify(body) });
+}
+
+export async function setShoppingStaples(
+  taskId: string,
+  staples: Array<Omit<import('../types').ShoppingStaple, '_id' | 'quantity'> & { _id?: string; quantity?: number }>
+): Promise<{ staples: import('../types').ShoppingStaple[] }> {
+  return request(`/api/tasks/${taskId}/shopping/staples`, { method: 'PUT', body: JSON.stringify({ staples }) });
+}
+
+export async function addShoppingStaples(
+  taskId: string,
+  ids?: string[],
+  path: string[] = []
+): Promise<{ task: import('../types').Task; added: string[]; skipped: string[] }> {
+  return request(`/api/tasks/${taskId}/shopping/staples/add${subtaskPathQuery(path)}`, {
+    method: 'POST',
+    body: JSON.stringify(ids ? { ids } : {}),
+  });
+}
+
+export async function dismissShoppingSuggestion(taskId: string, item: string): Promise<void> {
+  await request(`/api/tasks/${taskId}/shopping/suggestions/dismiss`, { method: 'POST', body: JSON.stringify({ item }) });
 }
 
 export async function getProjectShopping(
