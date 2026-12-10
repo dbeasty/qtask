@@ -5,7 +5,16 @@
  */
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { addablePhotoRoles, canChangePhoto, type Attachment, type PhotoRole } from '../../types';
+import {
+  addablePhotoRoles,
+  canChangePhoto,
+  photoReadModesFor,
+  type Attachment,
+  type PhotoReadMode,
+  type PhotoRole,
+  type Task,
+} from '../../types';
+import { photoVisionAvailable } from '../../api/photoVision';
 import {
   deleteAttachment,
   forgetImageUrls,
@@ -14,6 +23,7 @@ import {
   uploadAttachment,
 } from '../../api/attachments';
 import { preparePhoto } from '../../utils/imageResize';
+import { PhotoReadSheet } from './PhotoReadSheet';
 import { PhotoViewer } from './PhotoViewer';
 import { TaskPhotosContext, type TaskPhotosValue, type UploadOptions } from './context';
 
@@ -27,6 +37,8 @@ interface ProviderProps {
   canUpdateStatus: boolean;
   /** Bump to reload (e.g. after a remote change). */
   refreshKey?: number;
+  /** Called with the saved task after a photo reading was applied (§5.7). */
+  onTaskChange?: (task: Task) => void;
   children: ReactNode;
 }
 
@@ -37,6 +49,7 @@ export function TaskPhotosProvider({
   canEdit,
   canUpdateStatus,
   refreshKey,
+  onTaskChange,
   children,
 }: ProviderProps) {
   const pathKey = (subtaskPath ?? []).join(',');
@@ -47,6 +60,18 @@ export function TaskPhotosProvider({
   const [uploading, setUploading] = useState(0);
   const [reloadTick, setReloadTick] = useState(0);
   const [viewer, setViewer] = useState<{ photos: Attachment[]; index: number } | null>(null);
+  const [reading, setReading] = useState<{ photo: Attachment; mode: PhotoReadMode } | null>(null);
+  const [visionOn, setVisionOn] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void photoVisionAvailable().then((on) => {
+      if (!cancelled) setVisionOn(on);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -71,6 +96,10 @@ export function TaskPhotosProvider({
   const access = useMemo(() => ({ canEdit, canUpdateStatus }), [canEdit, canUpdateStatus]);
   const addableRoles = useMemo(() => addablePhotoRoles(access), [access]);
   const canChange = useCallback((photo: Attachment) => canChangePhoto(access, photo, currentUserId), [access, currentUserId]);
+  const readModes = useCallback(
+    (photo: Attachment) => (visionOn && onTaskChange ? photoReadModesFor(photo.role, access) : []),
+    [visionOn, onTaskChange, access]
+  );
 
   const adopt = useCallback((photo: Attachment) => {
     setPhotos((current) => (current.some((p) => p._id === photo._id) ? current : [...current, photo]));
@@ -125,6 +154,8 @@ export function TaskPhotosProvider({
     });
   }, []);
 
+  const readPhoto = useCallback((photo: Attachment, mode: PhotoReadMode) => setReading({ photo, mode }), []);
+
   const openViewer = useCallback((list: Attachment[], index: number) => {
     if (list.length > 0) setViewer({ photos: list, index });
   }, []);
@@ -144,9 +175,11 @@ export function TaskPhotosProvider({
       remove,
       adopt,
       openViewer,
+      readModes,
+      readPhoto,
       refresh: () => setReloadTick((n) => n + 1),
     }),
-    [taskId, nodePath, photos, loading, error, uploading, addableRoles, canChange, upload, update, remove, adopt, openViewer]
+    [taskId, nodePath, photos, loading, error, uploading, addableRoles, canChange, upload, update, remove, adopt, openViewer, readModes, readPhoto]
   );
 
   return (
@@ -162,6 +195,18 @@ export function TaskPhotosProvider({
           addableRoles={addableRoles}
           onUpdate={update}
           onDelete={remove}
+          readModes={readModes}
+          onRead={readPhoto}
+        />
+      )}
+      {reading && onTaskChange && (
+        <PhotoReadSheet
+          key={`${reading.photo._id}-${reading.mode}`}
+          photo={reading.photo}
+          mode={reading.mode}
+          subtaskPath={nodePath}
+          onApplied={onTaskChange}
+          onClose={() => setReading(null)}
         />
       )}
     </TaskPhotosContext.Provider>

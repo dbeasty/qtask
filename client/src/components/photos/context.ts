@@ -4,7 +4,7 @@
  */
 
 import { createContext, useContext } from 'react';
-import type { Attachment, PhotoRole } from '../../types';
+import type { Attachment, PhotoReadMode, PhotoRole } from '../../types';
 
 export interface UploadOptions {
   role: PhotoRole;
@@ -31,6 +31,10 @@ export interface TaskPhotosValue {
   /** Adds a photo uploaded elsewhere (e.g. a standalone capture button). */
   adopt: (photo: Attachment) => void;
   openViewer: (photos: Attachment[], index: number) => void;
+  /** "Read this photo" actions available for a photo (empty when the vision model is off). */
+  readModes: (photo: Attachment) => PhotoReadMode[];
+  /** Opens the review sheet for reading a photo (§5.7). */
+  readPhoto: (photo: Attachment, mode: PhotoReadMode) => void;
   refresh: () => void;
 }
 

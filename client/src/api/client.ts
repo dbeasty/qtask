@@ -231,6 +231,7 @@ export async function checkHealth(): Promise<{
   features?: {
     feedback: boolean;
     feedbackImages: boolean;
+    photoVision?: boolean;
   };
   deployment?: {
     readOnly: boolean;
@@ -251,6 +252,7 @@ export async function checkHealth(): Promise<{
     features?: {
       feedback: boolean;
       feedbackImages: boolean;
+      photoVision?: boolean;
     };
     deployment?: {
       readOnly: boolean;
