@@ -52,6 +52,8 @@ export interface UserDoc extends TimestampedDoc {
   hourlyRate?: number;
   preferences?: Record<string, unknown>;
   identityProviders?: Array<{ provider: string; providerUserId: string; linkedAt: Date }>;
+  /** Absent on users stored before households existed. */
+  household?: Array<{ userId: string; role: string }>;
 }
 
 export interface TaskDoc extends TimestampedDoc {
@@ -87,6 +89,8 @@ export interface ProjectDoc extends TimestampedDoc {
   status?: string;
   percentComplete?: number;
   doneOverride?: boolean;
+  /** Absent on projects stored before households existed: treat as 'custom'. */
+  shareMode?: 'household' | 'custom' | 'private';
   collaborators: Array<{ userId: string; role: string }>;
   hourlyRate?: number;
   trainingHourlyRate?: number;
@@ -212,6 +216,7 @@ export interface InviteDoc extends TimestampedDoc {
   token: string;
   expiresAt: Date;
   respondedAt?: Date;
+  addToHousehold?: boolean;
 }
 
 export interface FeedbackAttachment {

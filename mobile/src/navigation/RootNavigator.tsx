@@ -4,6 +4,7 @@ import React from 'react';
 import { ActivityIndicator, View } from 'react-native';
 import { useAuth } from '../auth/AuthContext';
 import { useUnreadCount } from '../hooks/useUnreadCount';
+import { HouseholdScreen } from '../screens/HouseholdScreen';
 import { LoginScreen } from '../screens/LoginScreen';
 import { NotificationsScreen } from '../screens/NotificationsScreen';
 import { ProjectDetailScreen } from '../screens/ProjectDetailScreen';
@@ -25,6 +26,7 @@ function ProjectsStack() {
       <Stack.Screen name="TaskList" component={TaskListScreen} />
       <Stack.Screen name="TaskDetail" component={TaskDetailScreen} options={{ title: 'Task' }} />
       <Stack.Screen name="ShoppingMode" component={ShoppingModeScreen} options={{ title: 'Shopping' }} />
+      <Stack.Screen name="Household" component={HouseholdScreen} options={{ title: 'Household' }} />
     </Stack.Navigator>
   );
 }

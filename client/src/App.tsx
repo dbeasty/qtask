@@ -4,6 +4,7 @@ import { getAuthPathname, isAuthPath } from './auth/session';
 import { getUserPreferences } from './auth/storage';
 import { ChangePasswordDialog } from './components/ChangePasswordDialog';
 import { McpSettingsDialog } from './components/McpSettingsDialog';
+import { HouseholdDialog } from './components/HouseholdDialog';
 import { FeedbackDialog } from './components/FeedbackDialog';
 import { DemoTourPrompt, useDemoTour } from './components/DemoTour';
 import { UserMenu } from './components/UserMenu';
@@ -118,6 +119,7 @@ export function App() {
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
   const [mcpSettingsOpen, setMcpSettingsOpen] = useState(false);
+  const [householdOpen, setHouseholdOpen] = useState(false);
   const [feedbackDialogOpen, setFeedbackDialogOpen] = useState(false);
   const [demoPrompt, setDemoPrompt] = useState<string | null>(null);
   const [demoPromptGeneration, setDemoPromptGeneration] = useState(0);
@@ -655,6 +657,7 @@ export function App() {
                 anchorRef={userMenuTriggerRef}
                 onChangePassword={() => setChangePasswordOpen(true)}
                 onOpenMcpSettings={() => setMcpSettingsOpen(true)}
+                onOpenHousehold={() => setHouseholdOpen(true)}
                 onOpenHelp={() => setView('help')}
                 onStartTour={local ? undefined : handleStartTour}
                 onOpenFeedback={() => {
@@ -792,6 +795,7 @@ export function App() {
             onProjectsChanged={handleProjectsChanged}
             externalRefreshKey={projectsVersion}
             newProjectRequest={newProjectRequest}
+            onOpenHousehold={() => setHouseholdOpen(true)}
             restoredListExpanded={sessionRestore?.projects?.listExpanded}
             onSessionRestoreConsumed={sessionRestore ? handleSessionRestoreConsumed : undefined}
           />
@@ -856,6 +860,7 @@ export function App() {
 
       {changePasswordOpen && <ChangePasswordDialog onClose={() => setChangePasswordOpen(false)} />}
       {mcpSettingsOpen && <McpSettingsDialog onClose={() => setMcpSettingsOpen(false)} />}
+      {householdOpen && <HouseholdDialog onClose={() => setHouseholdOpen(false)} onChanged={handleProjectsChanged} />}
       {feedbackDialogOpen ? (
         <FeedbackDialog
           onClose={() => setFeedbackDialogOpen(false)}

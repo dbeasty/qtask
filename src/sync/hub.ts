@@ -32,7 +32,7 @@ export const EXECUTOR_TASK_FIELDS: ReadonlySet<string> = new Set([
 ]);
 
 /** Project fields only the owner may change. */
-const OWNER_ONLY_PROJECT_FIELDS: ReadonlySet<string> = new Set(['collaborators', 'userId']);
+const OWNER_ONLY_PROJECT_FIELDS: ReadonlySet<string> = new Set(['collaborators', 'userId', 'shareMode']);
 
 export class HubAuthorizer implements SyncAuthorizer {
   constructor(

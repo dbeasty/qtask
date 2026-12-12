@@ -9,6 +9,7 @@ interface UserMenuProps {
   anchorRef: RefObject<HTMLButtonElement | null>;
   onChangePassword: () => void;
   onOpenMcpSettings: () => void;
+  onOpenHousehold: () => void;
   onOpenHelp: () => void;
   onStartTour?: () => void;
   onOpenFeedback: () => void;
@@ -25,6 +26,7 @@ export function UserMenu({
   anchorRef,
   onChangePassword,
   onOpenMcpSettings,
+  onOpenHousehold,
   onOpenHelp,
   onStartTour,
   onOpenFeedback,
@@ -352,6 +354,20 @@ export function UserMenu({
           Send feedback
         </button>
       ) : null}
+
+      {local ? null : (
+        <button
+          type="button"
+          className="user-menu-item"
+          role="menuitem"
+          onClick={() => {
+            onOpenHousehold();
+            onClose();
+          }}
+        >
+          Household
+        </button>
+      )}
 
       {local ? null : (
         <button
