@@ -263,6 +263,36 @@ describe('household default sharing', () => {
     assert.equal(legacyRes.body.project.shareMode, 'custom');
   });
 
+  it('does not opt a pre-household project in when it is edited or moved', async () => {
+    // Project saves go through replaceOne, which applies schema defaults: a default of
+    // 'household' there would turn any edit of an old private project into consent to share it.
+    const alice = await newUser('legacy-alice');
+    const bob = await newUser('legacy-bob');
+    const { collection } = await import('../src/data/index.js');
+    const edited = await createProject(alice, { name: 'Diary' });
+    const moved = await createProject(alice, { name: 'Finances' });
+    for (const project of [edited, moved]) {
+      await collection('projects').updateOne({ _id: project._id }, { $unset: { shareMode: '' } });
+    }
+
+    await request(app)
+      .patch(`/api/projects/${edited._id}`)
+      .set('Authorization', `Bearer ${alice.token}`)
+      .send({ name: 'Private diary' })
+      .expect(200);
+    await request(app)
+      .post(`/api/projects/${moved._id}/move`)
+      .set('Authorization', `Bearer ${alice.token}`)
+      .send({ parentId: null, index: 0 })
+      .expect(200);
+
+    await addToHousehold(alice, bob);
+    assert.notEqual((await storedProject(edited._id))?.shareMode, 'household');
+    assert.notEqual((await storedProject(moved._id))?.shareMode, 'household');
+    assert.deepEqual(await collaboratorIds(edited._id), []);
+    assert.deepEqual(await collaboratorIds(moved._id), []);
+  });
+
   it('applies a role change across the household projects', async () => {
     const alice = await newUser('role-alice');
     const bob = await newUser('role-bob');

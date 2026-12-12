@@ -498,11 +498,14 @@ const projectSchema = new Schema(
      * Projects stored before this field existed have no value, and are treated as
      * 'custom': sharing was a per-project decision then, and a household change
      * must not reach back into them (serializeProject reports them that way).
+     *
+     * Hence no schema default: saves go through replaceOne, which applies defaults, so
+     * one here would opt an old private project in the next time it was edited. New
+     * projects get 'household' from projectService.createProject.
      */
     shareMode: {
       type: String,
       enum: ['household', 'custom', 'private'],
-      default: 'household',
     },
     collaborators: { type: [projectCollaboratorSchema], default: [] },
     embedding: { type: [Number] },
