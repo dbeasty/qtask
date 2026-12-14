@@ -104,7 +104,7 @@ chmod 755 "$OUT/stage/backend/node" "$OUT/stage/backend/kdb-service"
   echo "node:        $("$NODE_BIN" -v) ($NODE_BIN)"
   echo "kdb-service: $("$KDB_SERVICE_BIN" --version 2>&1 | head -1) ($KDB_SERVICE_BIN)"
   echo "kdb-client:  $KDB_CLIENT_SRC"
-  if [ -d "$KDB_ROOT/.git" ]; then echo "kdb commit:  $(git -C "$KDB_ROOT" rev-parse --short=12 HEAD) $( [ -n "$(git -C "$KDB_ROOT" status --porcelain --untracked-files=no)" ] && echo '(working tree dirty)' )"; fi
+  if [ -n "${KDB_ROOT:-}" ] && [ -d "$KDB_ROOT/.git" ]; then echo "kdb commit:  $(git -C "$KDB_ROOT" rev-parse --short=12 HEAD) $( [ -n "$(git -C "$KDB_ROOT" status --porcelain --untracked-files=no)" ] && echo '(working tree dirty)' )"; fi
   echo "qtask:       $VERSION $COMMIT"
 } > "$OUT/stage/backend/VERSIONS.txt"
 echo "helpers: node $(du -sh "$OUT/stage/backend/node" | cut -f1), kdb-service $(du -sh "$OUT/stage/backend/kdb-service" | cut -f1)"

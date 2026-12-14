@@ -45,7 +45,6 @@ import {
 import { enqueueEmbeddingJob } from './embeddingQueue.js';
 import { itemMemoryService } from './itemMemoryService.js';
 import { notifyShoppingItemsAdded } from './shoppingNotifier.js';
-import { storeService } from './storeService.js';
 import { categoryFor } from '../utils/shoppingCategory.js';
 import { normalizeStaples, serializeStaples, type StapleInput } from '../utils/staples.js';
 import { searchService } from './searchService.js';
@@ -1252,6 +1251,9 @@ export class TaskService {
       // order the aisles were walked in.
       let store = null;
       if (summary.store) {
+        // Lazy, like projects() above: a static import closes a cycle, which hangs the Mac
+        // app's bundled backend (tests/import-cycles.test.ts).
+        const { storeService } = await import('./storeService.js');
         const scope = await storeService.taskScope(userId, task, loaded.role);
         store = await storeService.learnFromTrip(userId, scope, summary.store, summary.items, summary.checkOffOrder);
       }
