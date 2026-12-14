@@ -448,15 +448,7 @@ export class SyncEngine {
       if (merged?.el && !merged.x) {
         // A keyed array: the stored value is built from the merged element records,
         // taking each sub-field from the side whose write won.
-        const plan = merge.arrays[name] ?? {
-          pick: Object.fromEntries(
-            Object.entries(merged.el)
-              .filter(([, e]) => !e.d)
-              .map(([id, e]) => [id, Object.fromEntries(Object.keys(e.f).filter((sub) => !e.f[sub]!.x).map((sub) => [sub, 'r' as const]))])
-          ),
-          order: orderOf(merged.el, merged.o),
-          mixed: false,
-        };
+        const plan = keyedPlan(merge, name, merged);
         const built = buildKeyed(plan, current ? encodeValue(current[name]) : undefined, field.v);
         const h = hashEncoded(built);
         // The value differs from what the kept field stamp names (a merge of both sides,
@@ -741,7 +733,7 @@ export class SyncEngine {
       }
       const check = authorizer
         ? (merge: MergeOutcome, existing: Doc | null) =>
-            authorizer.checkWrite(wire, existing, merge.takeRemote)
+            authorizer.checkWrite(wire, existing, merge.takeRemote, (name) => mergedValue(merge, wire, existing, name))
         : undefined;
       let result: Awaited<ReturnType<SyncEngine['applyRemote']>>;
       try {
@@ -1070,6 +1062,30 @@ export class SyncEngine {
       traffic: { ...this.traffic },
     };
   }
+}
+
+/** How a keyed array's merged value is put together from the two sides (`buildKeyed`). */
+function keyedPlan(merge: MergeOutcome, name: string, merged: FieldRec): MergeOutcome['arrays'][string] {
+  return (
+    merge.arrays[name] ?? {
+      pick: Object.fromEntries(
+        Object.entries(merged.el ?? {})
+          .filter(([, e]) => !e.d)
+          .map(([id, e]) => [id, Object.fromEntries(Object.keys(e.f).filter((sub) => !e.f[sub]!.x).map((sub) => [sub, 'r' as const]))])
+      ),
+      order: orderOf(merged.el ?? {}, merged.o),
+      mixed: false,
+    }
+  );
+}
+
+/** The (encoded) value `name` will have once this merge is applied; undefined when it is removed. */
+function mergedValue(merge: MergeOutcome, wire: WireDoc, existing: Doc | null, name: string): unknown {
+  const field = wire.fields[name];
+  const merged = merge.fields[name];
+  if (!field || merged?.x) return undefined;
+  if (!merged?.el) return field.v;
+  return buildKeyed(keyedPlan(merge, name, merged), existing ? encodeValue(existing[name]) : undefined, field.v);
 }
 
 /** The server side of the protocol; what every listener delegates to. */

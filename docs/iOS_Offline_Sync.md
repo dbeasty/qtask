@@ -51,13 +51,21 @@ Notes:
 - **Default project**: only the account-less phone makes its own "Project One". A signed-in account's default comes from the server; on sign-in an unused local default is dropped rather than uploaded as a second one.
 - **Server code on the phone**: the hub's permission checks live in `src/sync/authorizer.ts` (no express), so the phone bundles them without the server's router.
 
+### Shopping and photos offline
+
+- **Shopping** (`mobile/src/local/localShopping.ts`): items, stores, where things are, usual items, suggestions and Finish trip run on the phone with the server's own rules and helpers. Items merge one by one, so two people checking off the same list offline both keep their changes. Item memory (last price, unit, store) stays on the device and is never synced.
+- **An executor's Finish trip** goes to the server, because finishing removes items and over sync only editors may do that. It needs a connection.
+- **Photos** (`localPhotos.ts`, `photoStorage.ts`): a photo is a file in the app's document folder (metadata stripped) plus an `attachments` document. The bytes sync by `sha256` after each round: everything with the server, thumbnails only over Bluetooth. A photo whose bytes have not arrived shows its thumbnail, or loads from the server, or says "Photo not synced yet". Files of deleted photos are swept.
+- **Reading a list, receipt or tag** runs on the server: the phone syncs first, asks, then syncs the result back. Not offered without an account.
+
 ### Sharing with another person over Bluetooth
 
 The Mac refuses to sync two different accounts peer to peer (`ownerDecision` → `refuse`). The phone instead runs **shared mode** for that case:
 
 1. Each device tells the other its account id in the sync hello; it is pinned to the paired device on first contact, and a different claim later is refused.
 2. Neither side pulls from the other. Each side **pushes**, and the receiver checks every document with the server's own `HubAuthorizer` for the sender's account, against the receiver's copy of the project (owner, collaborators, roles). A viewer cannot edit, an executor can only report progress, nobody writes into a project they are not in.
-3. Before pushing, the sender drops every document whose scope is not a project the other person belongs to, so private tasks never cross the link.
+   Who is asking is the device the encrypted link authenticated, not the id a request names; a device that has not said whose it is gets nothing.
+3. Before pushing, the sender drops every document whose scope is not a project the other person belongs to, so private tasks never cross the link. Photo bytes follow the same rule in both directions.
 4. When either phone next reaches the server, the server checks the same rules again with its own state.
 
 Limit: the account id a device claims is trusted after a human confirmed the pairing code; it is not signed by the server. A device that lied about its account at pairing could act as that account inside projects the victim shares with it. Server-signed account attestations would close this; see "Open items".

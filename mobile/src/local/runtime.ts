@@ -22,6 +22,7 @@
  * after pairing; a later different claim is refused.
  */
 
+import { BlobStore, isBlobTransport, type BlobTransport } from '@qtask/server/sync/blobs';
 import { adoptLocalAccount } from '@qtask/server/sync/adopt';
 import { DeviceSyncClient, type ClientStatus } from '@qtask/server/sync/client';
 import { createDefaultDerived } from '@qtask/server/sync/derived';
@@ -54,7 +55,9 @@ import type { Doc } from '@qtask/server/data/types';
 import { bleBridge, deviceName, kdb } from '../../modules/qtask-native';
 import { bindFsToKdb, readJsonFile, writeJsonFile } from './kdbFs';
 import { loadOrCreatePhoneIdentity } from './identity';
+import { withLock } from './lock';
 import { PersistentStore } from './persistentStore';
+import { photoStorage } from './photoStorage';
 
 export interface OwnerState {
   ownerId: string;
@@ -112,6 +115,9 @@ const OWNER_FILE = `${SYNC_DIR}/owner.json`;
 const SETTINGS_FILE = `${SYNC_DIR}/settings.json`;
 const PEER_OWNERS_FILE = `${SYNC_DIR}/peer-owners.json`;
 const WRITE_DEBOUNCE_MS = 400;
+/** Photo bytes per request: base64 in JSON, so kept well below what a phone's JS heap minds. */
+const PHOTO_BATCH_BYTES = 4 * 1024 * 1024;
+const PHOTO_SWEEP_DELAY_MS = 5_000;
 
 class OfflineRuntime {
   private persistent = new PersistentStore();
@@ -124,6 +130,9 @@ class OfflineRuntime {
   owner: OwnerState = { ownerId: LOCAL_OWNER_ID };
   private settings: { bluetooth?: boolean } = {};
   private peerOwners: Record<string, string> = {};
+  /** Photo bytes, exchanged by sha256 with the server and paired devices. */
+  private blobs!: BlobStore;
+  private sweepTimer?: ReturnType<typeof setTimeout>;
   private cloud?: DeviceSyncClient;
   private cloudStatus?: ClientStatus;
   private cloudHub?: string;
@@ -177,18 +186,21 @@ class OfflineRuntime {
       derived: createDefaultDerived(),
       afterApply: async (touched) => {
         if (touched.length === 0) return;
+        if (touched.some((t) => t.coll === 'attachments')) this.schedulePhotoSweep();
         this.bump();
         // Relay: what came from a peer goes on to the cloud, and the other way round.
         this.cloud?.notifyLocalChange();
         this.scheduleRound();
       },
     });
+    this.blobs = new BlobStore({ engine: this.engine, storage: photoStorage, limits: { maxBatchBytes: PHOTO_BATCH_BYTES } });
     await this.engine.init();
     await installOwnerUser(this.tracked, this.owner.ownerId);
     await this.persistence.flush();
     this.meta.setDirtyListener(() => this.onLocalWrite());
     this.peers.onChange(() => this.notify());
     this.ready = true;
+    this.schedulePhotoSweep();
     if (this.settings.bluetooth) await this.setBluetooth(true, false).catch((e) => this.error(e));
     this.notify();
   }
@@ -197,6 +209,21 @@ class OfflineRuntime {
   private async durable(): Promise<void> {
     await this.persistent.flush();
     await this.persistence.flushIfChanged();
+  }
+
+  /** Frees the files of photos that were deleted here or on another device. */
+  private schedulePhotoSweep(): void {
+    if (this.sweepTimer) return;
+    this.sweepTimer = setTimeout(() => {
+      this.sweepTimer = undefined;
+      void withLock('photo-files', async () => {
+        const keep = new Set<string>();
+        for (const doc of await this.tracked.collection('attachments').find({})) {
+          for (const key of [doc.storageKey, doc.thumbKey]) if (typeof key === 'string') keep.add(key);
+        }
+        await photoStorage.sweep(keep);
+      }).catch((e) => this.error(e));
+    }, PHOTO_SWEEP_DELAY_MS);
   }
 
   // --- subscriptions ----------------------------------------------------------------------------
@@ -238,6 +265,8 @@ class OfflineRuntime {
         await this.dropUnusedDefaultProject(previous);
         const result = await adoptLocalAccount(this.engine, previous, ownerId);
         await installOwnerUser(this.tracked, ownerId, [previous]);
+        // Item memory never syncs, so it is not part of the re-owning above.
+        await this.tracked.collection('itemMemories').updateMany({ userId: previous }, { $set: { userId: ownerId } });
         this.event({
           kind: 'owner',
           message:
@@ -301,7 +330,13 @@ class OfflineRuntime {
       getToken: () => this.getToken(),
       debounceMs: 1_000,
       intervalMs: 30_000,
+      blobs: this.blobs,
       onStatus: (s) => {
+        // Photos that arrived show without waiting for another document to change.
+        if (s.lastBlobs !== this.cloudStatus?.lastBlobs && s.lastBlobs?.fetched) {
+          this.revision += 1;
+          this.event({ kind: 'sync', message: `Server: ${s.lastBlobs.fetched} photo file(s) in` });
+        }
         const before = this.cloudStatus?.lastSyncedAt;
         this.cloudStatus = s;
         if (s.lastSyncedAt && s.lastSyncedAt !== before && s.lastResult) {
@@ -377,20 +412,38 @@ class OfflineRuntime {
     if (decision === 'adopt') await this.adoptOwner(theirs, undefined, 'peer');
   }
 
+  /** The photos a peer may see: all for this account's devices, shared projects' for another person. */
+  private async photoScopes(peerId: string): Promise<Set<string> | null> {
+    const trust = this.trustOf(peerId);
+    if (trust === 'trusted') return null;
+    if (trust === 'unknown') return new Set();
+    const scopes = await this.authorizerFor(peerId)!.readableScopes();
+    return new Set([...scopes].filter((s) => s.startsWith('p:')));
+  }
+
   private authorizerFor(peerId: string): HubAuthorizer | undefined {
     if (this.trustOf(peerId) !== 'shared') return undefined;
     return new HubAuthorizer(this.tracked, this.peerOwners[peerId]!);
   }
 
-  /** Answers peers: owners in hello, and the shared-projects rule for another person's device. */
-  private service(): SyncServiceLike {
+  /**
+   * Answers one peer: owners in hello, and the shared-projects rule for another person's
+   * device. Who is asking is the link's authenticated peer; a request naming another device
+   * is refused, or it would be answered with that device's trust.
+   */
+  private service(link: SyncPeerLink): SyncServiceLike {
     const base = this.engine.service();
-    const forPeer = (peerId: string) => {
+    const { peerId } = link;
+    const forPeer = (claimed: string) => {
+      if (claimed !== peerId) throw new Error('the request names a different device');
+      // Whose device it is comes with its hello; until then it gets nothing.
+      if (this.trustOf(peerId) === 'unknown') throw new Error('the other device did not say whose it is');
       const auth = this.authorizerFor(peerId);
       return auth ? this.engine.service(auth) : base;
     };
     return {
       hello: async (req: HelloRequest) => {
+        if (req.nodeId !== peerId) throw new Error('the request names a different device');
         await this.reconcilePeerOwner(req.nodeId, (req as HelloRequest & { owner?: string }).owner);
         return { ...(await forPeer(req.nodeId).hello(req)), owner: this.owner.ownerId } as HelloResponse;
       },
@@ -399,7 +452,7 @@ class OfflineRuntime {
         await this.durable();
         return res;
       },
-      push: (req: PushRequest) => forPeer(req.from).push(req),
+      push: async (req: PushRequest) => forPeer(req.from).push(req),
     };
   }
 
@@ -469,9 +522,14 @@ class OfflineRuntime {
         // One initiator per link normally; with another person both ends start a round,
         // because each side only pushes.
         shouldInitiate: (link) => this.trustOf(link.peerId) === 'shared' || this.identity.info.nodeId < link.peerId,
-        service: this.service(),
+        service: (link) => this.service(link),
         wrapTransport: (rpc, link) => this.clientTransport(rpc, link),
         onResult: (peerId, r) => this.onRoundResult(peerId, r),
+        blobs: this.blobs,
+        blobScopes: (peerId) => this.photoScopes(peerId),
+        onBlobs: (_peerId, r) => {
+          if (r.fetched) this.bump();
+        },
         onError: (peerId, e) => {
           this.runtimeOf(peerId).lastError = e.message;
           this.event({ kind: 'error', peerName: this.peers.get(peerId)?.name, message: e.message });
@@ -659,7 +717,11 @@ class OfflineRuntime {
   }
 
   private persistingTransport(inner: SyncTransport): SyncTransport {
+    const blobs: Partial<BlobTransport> = isBlobTransport(inner)
+      ? { blobNeed: (r) => inner.blobNeed(r), blobGet: (r) => inner.blobGet(r), blobPut: (r) => inner.blobPut(r) }
+      : {};
     return {
+      ...blobs,
       kind: inner.kind,
       hello: (req) => inner.hello(req),
       pull: (req) => inner.pull(req),

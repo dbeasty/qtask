@@ -24,6 +24,9 @@ import { dataMode } from '../local/mode';
 // the online-only app (and the jest tests of this file) never need.
 const local = () => require('../local/localApi') as typeof import('../local/localApi');
 
+const localShopping = () => require('../local/localShopping') as typeof import('../local/localShopping');
+const offlineRuntime = () => (require('../local/runtime') as typeof import('../local/runtime')).offline;
+
 export class ApiError extends Error {
   status: number;
   constructor(message: string, status: number) {
@@ -262,6 +265,7 @@ export async function addMaterial(
   input: MaterialLineCreate,
   path?: readonly string[]
 ): Promise<MaterialChangeResult> {
+  if (dataMode() === 'local') return localShopping().addMaterial(taskId, input, path);
   return request(`/api/tasks/${taskId}/materials${materialPathQuery(path)}`, {
     method: 'POST',
     body: input,
@@ -275,6 +279,7 @@ export async function patchMaterial(
   patch: MaterialLinePatch,
   path?: readonly string[]
 ): Promise<MaterialChangeResult> {
+  if (dataMode() === 'local') return localShopping().patchMaterial(taskId, lineId, patch, path);
   return request(`/api/tasks/${taskId}/materials/${lineId}${materialPathQuery(path)}`, {
     method: 'PATCH',
     body: patch,
@@ -287,6 +292,7 @@ export async function deleteMaterial(
   lineId: string,
   path?: readonly string[]
 ): Promise<MaterialChangeResult> {
+  if (dataMode() === 'local') return localShopping().deleteMaterial(taskId, lineId, path);
   return request(`/api/tasks/${taskId}/materials/${lineId}${materialPathQuery(path)}`, {
     method: 'DELETE',
     timeoutMs: SHOPPING_TIMEOUT_MS,
@@ -301,6 +307,14 @@ export async function finishShoppingTrip(
   taskId: string,
   body: { store?: string } = {}
 ): Promise<{ task: Task; store?: Store | null }> {
+  if (dataMode() === 'local') {
+    if (await localShopping().canFinishTripHere(taskId)) return localShopping().finishShoppingTrip(taskId, body);
+    // An executor's trip is finished by the server, which needs their check-offs first.
+    await offlineRuntime().syncNow();
+    const result = await request<{ task: Task; store?: Store | null }>(`/api/tasks/${taskId}/shopping/finish-trip`, { method: 'POST', body });
+    await offlineRuntime().syncNow();
+    return result;
+  }
   return request(`/api/tasks/${taskId}/shopping/finish-trip`, { method: 'POST', body });
 }
 
@@ -308,11 +322,13 @@ export async function finishShoppingTrip(
 
 /** Stores, suggestions and staples for one list; older servers answer 404. */
 export async function getShoppingContext(taskId: string, path?: readonly string[]): Promise<ShoppingContext> {
+  if (dataMode() === 'local') return localShopping().getShoppingContext(taskId, path);
   return request(`/api/tasks/${taskId}/shopping/context${materialPathQuery(path)}`);
 }
 
 /** Finds the store by name in the list's projects, creating it on first use. */
 export async function resolveShoppingStore(taskId: string, name: string): Promise<{ store: Store; created: boolean }> {
+  if (dataMode() === 'local') return localShopping().resolveShoppingStore(taskId, name);
   return request(`/api/tasks/${taskId}/shopping/stores`, { method: 'POST', body: { name } });
 }
 
@@ -321,16 +337,19 @@ export async function setStoreHere(
   storeId: string,
   position: { lat: number; lng: number; accuracy?: number } | null
 ): Promise<{ store: Store }> {
+  if (dataMode() === 'local') return localShopping().setStoreHere(storeId, position);
   return position
     ? request(`/api/stores/${storeId}/here`, { method: 'PUT', body: position })
     : request(`/api/stores/${storeId}/here`, { method: 'DELETE' });
 }
 
 export async function getStoreLocations(storeId: string): Promise<{ locations: StoreLocation[] }> {
+  if (dataMode() === 'local') return localShopping().getStoreLocations(storeId);
   return request(`/api/stores/${storeId}/locations`);
 }
 
 export async function saveStoreLocation(storeId: string, body: StoreLocationInput): Promise<{ location: StoreLocation }> {
+  if (dataMode() === 'local') return localShopping().saveStoreLocation(storeId, body);
   return request(`/api/stores/${storeId}/locations`, { method: 'PUT', body, timeoutMs: SHOPPING_TIMEOUT_MS });
 }
 
@@ -339,6 +358,7 @@ export async function addShoppingStaples(
   ids?: string[],
   path?: readonly string[]
 ): Promise<{ task: Task; added: string[]; skipped: string[] }> {
+  if (dataMode() === 'local') return localShopping().addShoppingStaples(taskId, ids, path);
   return request(`/api/tasks/${taskId}/shopping/staples/add${materialPathQuery(path)}`, {
     method: 'POST',
     body: ids ? { ids } : {},
@@ -349,9 +369,11 @@ export async function setShoppingStaples(
   taskId: string,
   staples: Array<Omit<ShoppingStaple, '_id' | 'quantity'> & { _id?: string; quantity?: number }>
 ): Promise<{ staples: ShoppingStaple[] }> {
+  if (dataMode() === 'local') return localShopping().setShoppingStaples(taskId, staples);
   return request(`/api/tasks/${taskId}/shopping/staples`, { method: 'PUT', body: { staples } });
 }
 
 export async function dismissShoppingSuggestion(taskId: string, item: string): Promise<void> {
+  if (dataMode() === 'local') return localShopping().dismissShoppingSuggestion(taskId, item);
   await request(`/api/tasks/${taskId}/shopping/suggestions/dismiss`, { method: 'POST', body: { item } });
 }

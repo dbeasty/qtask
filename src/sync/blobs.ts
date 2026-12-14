@@ -215,6 +215,11 @@ export class BlobStore {
     return rec && isLive(rec) ? rec : undefined;
   }
 
+  private inScopes(doc: Doc, scopes: Set<string> | null): boolean {
+    const rec = this.liveRec(doc);
+    return Boolean(rec && (!scopes || scopes.has(rec.scope)));
+  }
+
   /** Makes sure photo documents written since the last round have sync records. */
   private async capture(): Promise<void> {
     await this.options.engine.capture();
@@ -253,13 +258,13 @@ export class BlobStore {
    * document with the same hash are copied locally instead (dedupe), and cached arrivals whose
    * document has since come are stored first.
    */
-  async missing(variants: readonly BlobVariant[] = ['full', 'thumb']): Promise<BlobRef[]> {
+  async missing(variants: readonly BlobVariant[] = ['full', 'thumb'], scopes: Set<string> | null = null): Promise<BlobRef[]> {
     await this.promoteCached();
     await this.capture();
     const docs = await this.attachments.find({});
     const lacking = new Map<string, { ref: BlobRef; keys: string[]; source?: string }>();
     for (const doc of docs) {
-      if (!this.liveRec(doc)) continue;
+      if (!this.inScopes(doc, scopes)) continue;
       for (const variant of variants) {
         const sha256 = hashFor(doc, variant);
         const key = keyFor(doc, variant);
@@ -283,12 +288,12 @@ export class BlobStore {
   }
 
   /** Refs this peer holds bytes for (for offering them to a peer). */
-  async held(variants: readonly BlobVariant[] = ['full', 'thumb']): Promise<BlobRef[]> {
+  async held(variants: readonly BlobVariant[] = ['full', 'thumb'], scopes: Set<string> | null = null): Promise<BlobRef[]> {
     await this.capture();
     const docs = await this.attachments.find({});
     const seen = new Map<string, BlobRef>();
     for (const doc of docs) {
-      if (!this.liveRec(doc)) continue;
+      if (!this.inScopes(doc, scopes)) continue;
       for (const variant of variants) {
         const sha256 = hashFor(doc, variant);
         const key = keyFor(doc, variant);
@@ -450,6 +455,11 @@ export class BlobStore {
 export interface BlobServiceOptions {
   /** Restricts what the peer may read and fill to its readable scopes (the hub). */
   authorizer?: SyncAuthorizer;
+  /**
+   * The same restriction, asked for on every request: for a link that outlives a change of
+   * who the peer is or which projects it shares. Null = everything (a trusted peer).
+   */
+  scopes?: () => Promise<Set<string> | null>;
   /** The link kind; `ble` serves and accepts thumbnails only. */
   kind?: string;
 }
@@ -465,6 +475,7 @@ export class BlobService implements Omit<BlobTransport, 'kind'> {
 
   /** Scopes are read once per service: a service is made per request (hub) or per link round. */
   private scopes(): Promise<Set<string> | null> {
+    if (this.options.scopes) return this.options.scopes();
     this.scopesPromise ??= this.options.authorizer ? this.options.authorizer.readableScopes() : Promise.resolve(null);
     return this.scopesPromise;
   }
@@ -588,6 +599,8 @@ export interface BlobSyncOptions {
   pull?: boolean;
   /** Offer what this peer holds and send what the other side lacks. Default true. */
   push?: boolean;
+  /** Only photos in these scopes are asked for, offered, sent or stored. Null/absent = all. */
+  scopes?: Set<string> | null;
   /** Byte budget per request. Default: the store's batch limit, or `BLE_BATCH_BYTES` over Bluetooth. */
   batchBytes?: number;
 }
@@ -618,9 +631,10 @@ export async function syncBlobs(local: BlobStore, transport: BlobTransport, opti
   const batchBytes = options.batchBytes ?? (transport.kind === 'ble' ? BLE_BATCH_BYTES : local.limits.maxBatchBytes);
   const result: BlobSyncResult = { fetched: 0, pushed: 0, refused: [], rejected: [], bytesIn: 0, bytesOut: 0 };
   const chunk = local.limits.maxRefsPerRequest;
+  const scopes = options.scopes ?? null;
   try {
     if (options.pull !== false) {
-      let pending = await local.missing(variants);
+      let pending = await local.missing(variants, scopes);
       while (pending.length > 0) {
         const refs = pending.slice(0, chunk);
         const res = await transport.blobGet({ refs, maxBytes: batchBytes });
@@ -629,7 +643,7 @@ export async function syncBlobs(local: BlobStore, transport: BlobTransport, opti
           answered.add(refKey(payload));
           result.bytesIn += Math.floor((payload.data?.length ?? 0) * 0.75);
           try {
-            await local.accept(payload, null);
+            await local.accept(payload, scopes);
             result.fetched += 1;
           } catch (error) {
             if (!(error instanceof BlobRejected)) throw error;
@@ -647,7 +661,7 @@ export async function syncBlobs(local: BlobStore, transport: BlobTransport, opti
       }
     }
     if (options.push !== false) {
-      const held = await local.held(variants);
+      const held = await local.held(variants, scopes);
       for (let i = 0; i < held.length; ) {
         const asked = held.slice(i, i + chunk);
         const { need, checked } = await transport.blobNeed({ refs: asked });
@@ -665,7 +679,7 @@ export async function syncBlobs(local: BlobStore, transport: BlobTransport, opti
         };
         for (const ref of (need ?? []).filter(isBlobRef)) {
           if (!variants.includes(ref.variant)) continue;
-          const payload = await local.read(ref, null);
+          const payload = await local.read(ref, scopes);
           if (!('data' in payload)) continue;
           const bytes = Math.floor(payload.data.length * 0.75);
           if (batch.length > 0 && size + bytes > batchBytes) await flush();

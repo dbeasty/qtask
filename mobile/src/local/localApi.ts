@@ -25,14 +25,14 @@ import {
   canUpdateStatus,
   type ProjectRole,
 } from '@qtask/server/types/project';
+import { serializeTask as serializeTaskDoc } from '@qtask/server/utils/serialization';
+import { LocalApiError, done, loadTask, logActivity, me, ready, roleIn, taskProjectIds } from './access';
 import { readJsonFile, writeJsonFile } from './kdbFs';
+import { deletePhotosOfTask } from './localPhotos';
+import { withLock } from './lock';
 import { offline } from './runtime';
 
-export class LocalApiError extends Error {
-  constructor(message: string, readonly status: number) {
-    super(message);
-  }
-}
+export { LocalApiError } from './access';
 
 const DEFAULT_PROJECT_NAME = 'Project One';
 const EXECUTOR_FIELDS = new Set(['status']);
@@ -55,19 +55,7 @@ export async function rememberPeople(projects: Project[]): Promise<void> {
   await writeJsonFile('people.json', p);
 }
 
-async function ready() {
-  await offline.start();
-  return offline.tracked;
-}
-
-const me = () => offline.ownerId;
 const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : undefined);
-
-function roleIn(project: Doc, userId: string): ProjectRole | null {
-  if (project.userId === userId) return 'owner';
-  const c = ((project.collaborators ?? []) as Array<{ userId: string; role: ProjectRole }>).find((x) => x.userId === userId);
-  return c?.role ?? null;
-}
 
 async function serializeProject(project: Doc): Promise<Project> {
   const p = await loadPeople();
@@ -104,31 +92,9 @@ async function serializeProject(project: Doc): Promise<Project> {
   } as Project;
 }
 
-function taskProjectIds(t: Doc): string[] {
-  const ids = Array.isArray(t.projectIds) ? (t.projectIds as string[]).map(String) : [];
-  if (ids.length) return ids;
-  return t.projectId ? [String(t.projectId)] : [];
-}
-
 function serializeTask(t: Doc): Task {
-  const projectIds = taskProjectIds(t);
-  const { embedding: _e, staging: _s, ...rest } = t;
-  return {
-    ...rest,
-    _id: String(t._id),
-    userId: String(t.userId),
-    title: String(t.title ?? ''),
-    status: (t.status as Task['status']) ?? 'todo',
-    priority: (t.priority as Task['priority']) ?? 'medium',
-    percentComplete: Number(t.percentComplete ?? 0),
-    tags: (t.tags as string[] | undefined) ?? [],
-    projectIds,
-    projectId: projectIds[0],
-    subtasks: (t.subtasks as Task['subtasks']) ?? [],
-    dueDate: iso(t.dueDate),
-    createdAt: iso(t.createdAt) ?? new Date(0).toISOString(),
-    updatedAt: iso(t.updatedAt) ?? new Date(0).toISOString(),
-  } as Task;
+  const { staging: _staging, ...rest } = t;
+  return serializeTaskDoc(rest) as unknown as Task;
 }
 
 const accessible = (uid: string) => ({
@@ -142,11 +108,6 @@ async function projectRole(projectId: string): Promise<{ project: Doc; role: Pro
   const role = project ? roleIn(project, me()) : null;
   if (!project || !role) throw new LocalApiError('Project not found', 404);
   return { project, role };
-}
-
-async function logActivity(taskId: string, action: string, details: Record<string, unknown>) {
-  const store = await ready();
-  await store.collection('activities').create({ taskId, userId: me(), action, details, source: 'user' });
 }
 
 /** The owner's default project; the id is derived from the owner, as on the Mac. */
@@ -170,11 +131,6 @@ async function ensureDefaultProject(): Promise<string> {
     percentComplete: 0,
   });
   return id;
-}
-
-async function done<T>(value: T): Promise<T> {
-  await offline.flushWrites();
-  return value;
 }
 
 // --- projects ----------------------------------------------------------------------------------
@@ -240,8 +196,11 @@ export async function deleteProject(id: string): Promise<void> {
     else {
       await tasks.deleteOne({ _id: t._id });
       await store.collection('comments').deleteMany({ taskId: String(t._id) });
+      await deletePhotosOfTask(String(t._id));
     }
   }
+  await store.collection('storeLocations').deleteMany({ projectId: id });
+  await store.collection('stores').deleteMany({ projectId: id });
   await projects.deleteOne({ _id: id });
   await done(undefined);
 }
@@ -262,21 +221,6 @@ export async function listTasks(projectId?: string): Promise<Task[]> {
     { sort: { sortOrder: 1, createdAt: -1, _id: 1 } },
   );
   return docs.map((t) => serializeTask(applyPercentComplete(t as never) as unknown as Doc));
-}
-
-async function loadTask(id: string): Promise<{ task: Doc; role: ProjectRole }> {
-  const store = await ready();
-  const task = await store.collection('tasks').findById(id);
-  if (!task) throw new LocalApiError('Task not found', 404);
-  let best: ProjectRole | null = task.userId === me() && taskProjectIds(task).length === 0 ? 'owner' : null;
-  const rank: ProjectRole[] = ['viewer', 'executor', 'editor', 'manager', 'owner'];
-  for (const pid of taskProjectIds(task)) {
-    const project = await store.collection('projects').findById(pid);
-    const r = project ? roleIn(project, me()) : null;
-    if (r && (!best || rank.indexOf(r) > rank.indexOf(best))) best = r;
-  }
-  if (!best) throw new LocalApiError('Task not found', 404);
-  return { task, role: best };
 }
 
 export async function getTask(id: string): Promise<Task> {
@@ -305,6 +249,7 @@ export async function createTask(input: CreateTaskInput): Promise<Task> {
     projectIds,
     title: input.title,
     description: input.description,
+    kind: input.kind,
     steps: [],
     status: input.status ?? 'todo',
     priority: input.priority ?? 'medium',
@@ -325,7 +270,11 @@ export async function createTask(input: CreateTaskInput): Promise<Task> {
   return done(serializeTask(created));
 }
 
-export async function updateTask(id: string, input: UpdateTaskInput): Promise<Task> {
+export function updateTask(id: string, input: UpdateTaskInput): Promise<Task> {
+  return withLock(`task:${id}`, () => updateTaskNow(id, input));
+}
+
+async function updateTaskNow(id: string, input: UpdateTaskInput): Promise<Task> {
   const store = await ready();
   const { task, role } = await loadTask(id);
   const changes: Doc = {};
@@ -334,6 +283,10 @@ export async function updateTask(id: string, input: UpdateTaskInput): Promise<Ta
     if (input[field] === undefined) continue;
     if (!allowed(field)) throw new LocalApiError(`Your role cannot change ${field}`, 403);
     changes[field] = input[field];
+  }
+  if (input.kind !== undefined) {
+    if (!canEditProject(role)) throw new LocalApiError('Your role cannot change kind', 403);
+    changes.kind = input.kind;
   }
   if (input.percentComplete !== undefined && canEditProject(role)) changes.percentComplete = input.percentComplete;
   if (input.projectIds !== undefined && input.projectIds !== null) {
@@ -363,6 +316,7 @@ export async function deleteTask(id: string): Promise<void> {
   if (!canDeleteTask(role, String(task.userId), me())) throw new LocalApiError('Insufficient project permissions', 403);
   await store.collection('tasks').deleteOne({ _id: id });
   await store.collection('comments').deleteMany({ taskId: id });
+  await deletePhotosOfTask(id);
   await logActivity(id, 'task.deleted', { title: task.title });
   await done(undefined);
 }

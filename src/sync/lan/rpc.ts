@@ -213,9 +213,11 @@ export interface LanSyncOptions {
   /**
    * What answers the peer's requests. Default: `engine.service()` (fully trusted). A
    * host can wrap it, for example to exchange extra hello fields or to persist state
-   * before an answer leaves the device.
+   * before an answer leaves the device. Given as a function it is made per link, so a
+   * host that trusts peers differently can go by the link's authenticated `peerId`
+   * rather than the id a request claims.
    */
-  service?: SyncServiceLike;
+  service?: SyncServiceLike | ((link: SyncPeerLink) => SyncServiceLike);
   /** Wraps the client side of each link before the engine uses it (same purpose as `service`). */
   wrapTransport?: (rpc: SyncTransport, link: SyncPeerLink) => SyncTransport;
   /**
@@ -226,6 +228,11 @@ export interface LanSyncOptions {
    * after their hash and metadata are checked.
    */
   blobs?: BlobStore;
+  /**
+   * Which photos a peer may see, as scopes; null = all (its own account's device). Asked on
+   * every request, because who a peer is can be learned after its link is up.
+   */
+  blobScopes?: (peerId: string) => Promise<Set<string> | null>;
   onBlobs?: (peerId: string, result: BlobSyncResult) => void;
 }
 
@@ -252,8 +259,9 @@ export class LanSyncCoordinator {
   start(): void {
     this.transport.onPeerUp((link) => {
       const blobs = this.options.blobs;
-      const rpc = new LinkRpc(link, this.options.service ?? this.engine.service(), {
-        ...(blobs ? { blobs: new BlobService(blobs, { kind: link.transport }) } : {}),
+      const service = typeof this.options.service === 'function' ? this.options.service(link) : this.options.service;
+      const rpc = new LinkRpc(link, service ?? this.engine.service(), {
+        ...(blobs ? { blobs: new BlobService(blobs, { kind: link.transport, ...this.blobScopesFor(link.peerId) }) } : {}),
         onServed: (op) => {
           this.served.add(link.peerId);
           // A peer pushed us changes (or photo bytes): relay them to everyone else.
@@ -289,6 +297,11 @@ export class LanSyncCoordinator {
 
   stop(): void {
     this.stopped = true;
+  }
+
+  private blobScopesFor(peerId: string): { scopes?: () => Promise<Set<string> | null> } {
+    const of = this.options.blobScopes;
+    return of ? { scopes: () => of(peerId) } : {};
   }
 
   /** Peers with a live link, and the kind of link the coordinator is using for each. */
@@ -330,7 +343,8 @@ export class LanSyncCoordinator {
           this.options.onResult?.(peerId, result);
           const raw = this.rpcs.get(peerId);
           if (this.options.blobs && raw) {
-            const blobs = await syncBlobs(this.options.blobs, raw);
+            const scopes = await this.options.blobScopes?.(peerId);
+            const blobs = await syncBlobs(this.options.blobs, raw, { scopes });
             this.options.onBlobs?.(peerId, blobs);
           }
         } catch (e) {

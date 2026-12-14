@@ -11,7 +11,8 @@
  * hub recomputes itself.
  */
 
-import { decodeValue } from './codec.js';
+import { canonicalJson, decodeValue, encodeValue } from './codec.js';
+import { elementsOf } from './keyed.js';
 import { isReplicated, ownerOf, projectScope, userScope } from './policy.js';
 import type { SyncDataStore } from './tracker.js';
 import type { SyncAuthorizer, WireDoc } from './types.js';
@@ -28,6 +29,31 @@ export const EXECUTOR_TASK_FIELDS: ReadonlySet<string> = new Set([
   'percentCompleteOverride',
   'subtasks',
 ]);
+
+/** What an executor may change on an item of a task's `materials`: work the list, not edit it. */
+const EXECUTOR_ITEM_FIELDS: ReadonlySet<string> = new Set(['status', 'actualUnitPrice', 'purchasedAt', 'purchasedBy']);
+
+/**
+ * Whether an executor may turn `before` (a task's stored items) into `after` (what the merge
+ * gives): the same items, with only their shopping fields changed, and bought by nobody but
+ * themselves. The same rule as PATCH /api/tasks/:id/materials/:lineId. Adding and removing
+ * items is for editors.
+ */
+function executorItemsReason(before: unknown, after: unknown, userId: string): string | null {
+  const old = elementsOf(before ?? []);
+  const next = elementsOf(after ?? []);
+  if (!old || !next) return 'executors may not change materials';
+  if (old.size !== next.size || [...next.keys()].some((id) => !old.has(id))) return 'executors may not add or remove items';
+  for (const [id, item] of next) {
+    const was = old.get(id)!;
+    for (const name of new Set([...Object.keys(was), ...Object.keys(item)])) {
+      if (canonicalJson(was[name] ?? null) === canonicalJson(item[name] ?? null)) continue;
+      if (!EXECUTOR_ITEM_FIELDS.has(name)) return `executors may not change an item's ${name}`;
+      if (name === 'purchasedBy' && item[name] !== undefined && item[name] !== userId) return 'executors may only check items off as themselves';
+    }
+  }
+  return null;
+}
 
 /** Project fields only the owner may change. */
 const OWNER_ONLY_PROJECT_FIELDS: ReadonlySet<string> = new Set(['collaborators', 'userId']);
@@ -82,16 +108,26 @@ export class HubAuthorizer implements SyncAuthorizer {
     return undefined;
   }
 
-  async checkWrite(wire: WireDoc, existing: Doc | null, changed: string[]): Promise<string | null> {
+  async checkWrite(
+    wire: WireDoc,
+    existing: Doc | null,
+    changed: string[],
+    mergedValue?: (field: string) => unknown
+  ): Promise<string | null> {
     // A project document is about to change, which can change roles: forget what we cached.
     if (wire.coll === 'projects') {
       this.roles.clear();
       this.taskProjects.clear();
     }
-    return this.checkWriteUncached(wire, existing, changed);
+    return this.checkWriteUncached(wire, existing, changed, mergedValue);
   }
 
-  private async checkWriteUncached(wire: WireDoc, existing: Doc | null, changed: string[]): Promise<string | null> {
+  private async checkWriteUncached(
+    wire: WireDoc,
+    existing: Doc | null,
+    changed: string[],
+    mergedValue?: (field: string) => unknown
+  ): Promise<string | null> {
     if (!isReplicated(wire.coll)) return 'collection does not replicate';
     const uid = this.userId;
     const incoming = (name: string): unknown => {
@@ -150,8 +186,10 @@ export class HubAuthorizer implements SyncAuthorizer {
         if (role === 'viewer') return 'viewers cannot edit';
         if (role === 'executor') {
           if (!existing) return 'executors cannot create tasks';
-          const outside = changed.filter((name) => !EXECUTOR_TASK_FIELDS.has(name));
-          return outside.length ? `executors may not change ${outside.join(', ')}` : null;
+          const outside = changed.filter((name) => !EXECUTOR_TASK_FIELDS.has(name) && !(name === 'materials' && mergedValue));
+          if (outside.length) return `executors may not change ${outside.join(', ')}`;
+          if (changed.includes('materials')) return executorItemsReason(encodeValue(existing.materials), mergedValue!('materials'), uid);
+          return null;
         }
         if (!existing && authorId !== uid) return 'new tasks must be authored by the pushing user';
         if (existing && changed.includes('userId') && role !== 'owner') return 'cannot reassign ownership';

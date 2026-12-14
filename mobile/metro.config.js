@@ -26,6 +26,8 @@ config.resolver.extraNodeModules = {
 // Node built-ins used by ../src/sync, ../src/data/memory and ../src/data/query.
 const shim = (f) => path.join(shimDir, f);
 const NODE_SHIMS = {
+  // Only its ObjectId, for the server's material/staple helpers.
+  mongoose: shim('mongoose.ts'),
   'node:crypto': shim('crypto.ts'),
   crypto: shim('crypto.ts'),
   'node:zlib': shim('zlib.ts'),

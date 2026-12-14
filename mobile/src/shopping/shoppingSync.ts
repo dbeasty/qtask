@@ -10,6 +10,7 @@ import { onlineManager, type QueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 import { addMaterial, deleteMaterial, patchMaterial } from '../api/client';
+import { dataMode } from '../local/mode';
 import { newTempId, Outbox, type FlushResult, type OutboxTransport } from './outbox';
 
 export const shoppingOutbox = new Outbox(AsyncStorage);
@@ -26,9 +27,9 @@ let retryDelay = 2_000;
 const MAX_RETRY_DELAY = 60_000;
 let started = false;
 
-/** Replays the queue now (no-op while offline). */
+/** Replays the queue now (no-op while offline, unless the list lives on this device). */
 export async function flushShoppingOutbox(): Promise<FlushResult | null> {
-  if (!onlineManager.isOnline()) return null;
+  if (dataMode() !== 'local' && !onlineManager.isOnline()) return null;
   if (retryTimer) {
     clearTimeout(retryTimer);
     retryTimer = null;

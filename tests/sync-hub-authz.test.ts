@@ -113,6 +113,52 @@ describe('hub authorization', () => {
     assert.equal((await hub.inner.collection('tasks').findById(String(task._id)))?.title, 'do it');
   });
 
+  it('executors may check items off while the owner edits the list, but not edit, add or remove items', async () => {
+    await sharedProject('executor');
+    const item = (id: string, description: string) => ({ _id: id, description, quantity: 1, unitPrice: 2 });
+    const task = await hub.store.collection('tasks').create({
+      userId: 'alice',
+      projectId,
+      title: 'Roof',
+      materials: [item('m1', 'Nails'), item('m2', 'Tarp')],
+    });
+    await as('bob', bob)();
+    const edit = async (peer: Peer, change: (items: Record<string, unknown>[]) => Record<string, unknown>[]) => {
+      const doc = await peer.store.collection('tasks').findById(String(task._id));
+      const materials = change(structuredClone(doc!.materials as Record<string, unknown>[]));
+      await peer.store.collection('tasks').updateOne({ _id: task._id }, { $set: { materials } });
+    };
+    const onHub = async () =>
+      (await hub.inner.collection('tasks').findById(String(task._id)))!.materials as Array<Record<string, unknown>>;
+
+    // Offline check-off by bob, while alice adds an item and renames another.
+    await edit(bob, (items) =>
+      items.map((i) => (i._id === 'm1' ? { ...i, status: 'purchased', purchasedBy: 'bob', purchasedAt: new Date(), actualUnitPrice: 3 } : i))
+    );
+    await edit(hub, (items) => [...items.map((i) => (i._id === 'm2' ? { ...i, description: 'Big tarp' } : i)), item('m3', 'Caulk')]);
+    const ok = await as('bob', bob)();
+    assert.equal(ok.rejected.length, 0);
+    const merged = await onHub();
+    assert.deepEqual(merged.map((i) => i.description), ['Nails', 'Big tarp', 'Caulk']);
+    assert.equal(merged[0]!.status, 'purchased');
+    assert.equal(merged[0]!.purchasedBy, 'bob');
+
+    const refused = async (change: Parameters<typeof edit>[1], reason: RegExp) => {
+      const device = await makePeer(`bob-${Math.random()}`);
+      await as('bob', device)();
+      await edit(device, change);
+      const before = await onHub();
+      const result = await as('bob', device)();
+      assert.equal(result.rejected.length, 1);
+      assert.match(result.rejected[0]!.reason, reason);
+      assert.deepEqual(await onHub(), before);
+    };
+    await refused((items) => items.map((i) => (i._id === 'm2' ? { ...i, quantity: 50 } : i)), /change an item's quantity/);
+    await refused((items) => [...items, item('m9', 'Beer')], /add or remove/);
+    await refused((items) => items.filter((i) => i._id !== 'm2'), /add or remove/);
+    await refused((items) => items.map((i) => (i._id === 'm2' ? { ...i, status: 'purchased', purchasedBy: 'alice' } : i)), /as themselves/);
+  });
+
   it('editors can edit and create; only owners may change membership', async () => {
     await sharedProject('editor');
     const task = await hub.store.collection('tasks').create({ userId: 'alice', projectId, title: 'shared task' });

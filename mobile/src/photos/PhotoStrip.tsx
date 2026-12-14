@@ -21,6 +21,7 @@ import { Alert, Image, Modal, Pressable, ScrollView, StyleSheet, Text, Touchable
 import { useAuth } from '../auth/AuthContext';
 import { AuthedImage } from './AuthedImage';
 import { PhotoCaptureButton } from './PhotoCaptureButton';
+import { modeState } from '../local/mode';
 import { deleteAttachment, listAttachments, photoVisionAvailable } from './photoApi';
 import { PhotoReadSheet } from './PhotoReadSheet';
 import { getPhotoOutbox, useOutboxEntries } from './photoOutbox';
@@ -42,7 +43,7 @@ export function PhotoStrip({ task, subtaskPath = [] }: Props) {
   const [viewer, setViewer] = useState<{ photos: Attachment[]; index: number } | null>(null);
   const pending = useOutboxEntries(taskId);
   const [reading, setReading] = useState<{ photo: Attachment; mode: PhotoReadMode } | null>(null);
-  const { data: visionOn = false } = useQuery({ queryKey: ['photoVision'], queryFn: photoVisionAvailable, staleTime: Infinity });
+  const { data: visionOn = false } = useQuery({ queryKey: ['photoVision', modeState().accountless], queryFn: photoVisionAvailable, staleTime: Infinity });
 
   const { data: photos = [] } = useQuery({
     queryKey: ['attachments', taskId],

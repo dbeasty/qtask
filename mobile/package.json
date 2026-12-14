@@ -53,6 +53,7 @@
       "^@qtask/shared$": "<rootDir>/../shared/src/index.ts",
       "^@qtask/shared/(.*)$": "<rootDir>/../shared/src/$1",
       "^@qtask/server/(.*)$": "<rootDir>/../src/$1",
+      "^mongoose$": "<rootDir>/src/shims/mongoose.ts",
       "^node:crypto$": "<rootDir>/src/shims/crypto.ts",
       "^node:zlib$": "<rootDir>/src/shims/zlib.ts",
       "^node:util$": "<rootDir>/src/shims/util.ts",

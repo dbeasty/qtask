@@ -363,7 +363,10 @@ Status: **implemented, except photos and store locations / walking order** (thos
   - **Integrity and privacy:** the received bytes must hash to the requested `sha256`, sniff as PNG/JPEG/WebP, and be unchanged by `stripImageMetadata` (stored photos were stripped and then hashed, so bytes that still carry EXIF/GPS cannot be genuine and are refused).
   - **Bounds:** per-blob limits are the upload limits (`PHOTO_MAX_BYTES`, `PHOTO_MAX_THUMB_BYTES`); at most 64 refs per request and 12 MB per answer or put; bytes are only stored under a document that references them. Bytes that overtake their document on a trusted link go to a bounded cache (64 entries / 16 MB, oldest evicted) and are stored when the document arrives; the hub never caches.
   - **Dedupe:** by hash on both sides — the same image on two photos moves once and is copied locally; a photo with no separate thumbnail is one blob; offering bytes the other side holds moves nothing.
-  - **Open:** the Expo app's own on-device photo store and offline outbox are not on main yet (the iOS offline-sync work), so phones get bytes through the hub's authenticated routes as before; when that lands it can implement `BlobTransport` against the same hub routes. Bytes are fetched after a round, not on demand when a placeholder is opened.
+  - **On the phone, done:** in offline mode the Expo app keeps photo files in its document folder (`mobile/src/local/photoStorage.ts`) and answers shopping and photos from its own database (`localShopping.ts`, `localPhotos.ts`); see `docs/iOS_Offline_Sync.md`.
+  - **Over Bluetooth with another person's phone** only photos of shared projects are offered, sent or taken (`LanSyncOptions.blobScopes`).
+  - **Executors' offline check-offs** pass the hub: it accepts a change to `materials` from an executor when the items are the same and only status and price paid differ, and they bought it themselves.
+  - **Open:** bytes are fetched after a round, not on demand when a placeholder is opened.
 
 ### Explicitly later / out of scope
 - Retailer integrations (live prices, stock, aisle data from store websites, online ordering/Instacart). **qtask never places orders or pays** — at most it hands off a list.

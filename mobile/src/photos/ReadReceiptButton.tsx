@@ -9,6 +9,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import React, { useEffect, useState } from 'react';
 import { StyleSheet, Text, TouchableOpacity, type StyleProp, type ViewStyle } from 'react-native';
 import { getPhotoOutbox } from './photoOutbox';
+import { modeState } from '../local/mode';
 import { listAttachments, photoVisionAvailable } from './photoApi';
 import { PhotoReadSheet } from './PhotoReadSheet';
 
@@ -21,7 +22,7 @@ interface Props {
 export function ReadReceiptButton({ taskId, access, style }: Props) {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
-  const { data: visionOn = false } = useQuery({ queryKey: ['photoVision'], queryFn: photoVisionAvailable, staleTime: Infinity });
+  const { data: visionOn = false } = useQuery({ queryKey: ['photoVision', modeState().accountless], queryFn: photoVisionAvailable, staleTime: Infinity });
   const { data: photos = [] } = useQuery({
     queryKey: ['attachments', taskId],
     queryFn: () => listAttachments(taskId),
