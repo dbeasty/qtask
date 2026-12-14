@@ -1,0 +1,9 @@
+{
+  "name": "qtask-native",
+  "version": "0.1.0",
+  "description": "QTask's on-device KDB database and Bluetooth radio for offline mode",
+  "license": "UNLICENSED",
+  "author": "QTask",
+  "homepage": "https://github.com/dbeasty/qtask",
+  "main": "index.ts"
+}

@@ -184,7 +184,9 @@ export interface SyncAuthorizer {
   checkWrite(
     incoming: WireDoc,
     existing: Record<string, unknown> | null,
-    changedFields: string[]
+    changedFields: string[],
+    /** The encoded value a changed field will have after the merge (both sides' items for a keyed array). */
+    mergedValue?: (field: string) => unknown
   ): Promise<string | null>;
   /** Principal reported in `hello`. */
   userId?: string;

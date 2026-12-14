@@ -137,6 +137,12 @@ export function itemDrafts(proposal: ItemsProposal): ItemDraft[] {
   }));
 }
 
+/** Cents, or up to four decimals when a pack's price was spread over its items (2.95 for 12 eggs). */
+function draftPrice(value: number): string {
+  const cents = value.toFixed(2);
+  return Math.abs(Number(cents) - value) < 0.00005 ? cents : String(Number(value.toFixed(4)));
+}
+
 export function priceDrafts(proposal: ReceiptProposal | ShelfTagProposal): PriceDraft[] {
   return proposal.prices.map((price) => ({
     keep: true,
@@ -144,7 +150,7 @@ export function priceDrafts(proposal: ReceiptProposal | ShelfTagProposal): Price
     subtaskPath: price.subtaskPath,
     description: price.description,
     sourceText: price.sourceText,
-    price: price.actualUnitPrice.toFixed(2),
+    price: draftPrice(price.actualUnitPrice),
     ...(price.currentActualUnitPrice !== undefined ? { current: price.currentActualUnitPrice } : {}),
   }));
 }

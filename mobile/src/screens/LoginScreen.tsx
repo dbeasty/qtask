@@ -11,7 +11,7 @@ const PROVIDER_LABEL: Record<string, string> = {
 };
 
 export function LoginScreen() {
-  const { login, loginWithOAuthProvider, serverUrl, setServerUrl } = useAuth();
+  const { login, loginWithOAuthProvider, serverUrl, setServerUrl, useWithoutAccount, offlineCapable } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -105,6 +105,16 @@ export function LoginScreen() {
       <TouchableOpacity onPress={() => setServerUrl('')} style={styles.link}>
         <Text style={styles.linkText}>Change server</Text>
       </TouchableOpacity>
+      {offlineCapable ? (
+        <TouchableOpacity
+          onPress={() => void useWithoutAccount()}
+          style={styles.link}
+          accessibilityRole="button"
+          accessibilityHint="Keeps your tasks on this device only; you can sign in later to sync them"
+        >
+          <Text style={styles.linkText}>Use offline without an account</Text>
+        </TouchableOpacity>
+      ) : null}
     </View>
   );
 }

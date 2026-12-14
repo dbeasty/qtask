@@ -31,8 +31,15 @@ export const nativeOutboxDeps: OutboxDeps = {
     if (!file.exists) return [];
     const parsed = JSON.parse(await file.text()) as unknown;
     if (!Array.isArray(parsed)) return [];
-    // Entries whose files are gone (restored from a backup without them) cannot be sent.
-    return (parsed as OutboxEntry[]).filter((entry) => new File(entry.photoUri).exists);
+    // iOS gives the app's folder a new path on an update, so a stored absolute URI only tells
+    // the file's name; the folder is wherever it is now.
+    const here = (uri: string) => new File(dir(), uri.slice(uri.lastIndexOf('/') + 1)).uri;
+    return (
+      (parsed as OutboxEntry[])
+        .map((entry) => ({ ...entry, photoUri: here(entry.photoUri), thumbUri: here(entry.thumbUri) }))
+        // Entries whose files are gone (restored from a backup without them) cannot be sent.
+        .filter((entry) => new File(entry.photoUri).exists)
+    );
   },
   async save(entries) {
     ensureDir();

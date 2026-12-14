@@ -485,6 +485,36 @@ describe('photo bytes between paired devices', () => {
     assert.deepEqual(await bytesOf(a, photoB.storageKey as string), fromB.full);
   });
 
+  it('with another person, only photos of shared projects are offered, sent or taken', async () => {
+    const a = await blobPeer('a');
+    const b = await blobPeer('b');
+    const { projectId, taskId } = await seedProject(a);
+    const other = await seedProject(a);
+    const sharedBytes = photoBytes(64, 48);
+    const privateBytes = photoBytes(40, 32);
+    const shared = await addPhoto(a, taskId, sharedBytes);
+    const priv = await addPhoto(a, other.taskId, privateBytes);
+    // Even a device that somehow knows both documents gets the bytes of the shared one only.
+    await b.engine.syncWith(link(b, a));
+    const scopes = new Set([`p:${projectId}`]);
+
+    const [atB, atA] = linkPair('lan', 'b', 'a');
+    new LinkRpc(atA, a.engine.service(), { blobs: new BlobService(a.blobs, { kind: 'lan', scopes: async () => scopes }) });
+    const rpc = new LinkRpc(atB, b.engine.service());
+    await syncBlobs(b.blobs, rpc);
+    assert.deepEqual(await bytesOf(b, shared.storageKey as string), sharedBytes.full);
+    assert.equal(await bytesOf(b, priv.storageKey as string), null, 'the serving side refuses the private one');
+
+    // The pushing side keeps it to itself too.
+    const c = await blobPeer('c');
+    await c.engine.syncWith(link(c, a));
+    const [toC, atC] = linkPair('lan', 'a', 'c');
+    new LinkRpc(atC, c.engine.service(), { blobs: new BlobService(c.blobs, { kind: 'lan' }) });
+    await syncBlobs(a.blobs, new LinkRpc(toC, a.engine.service()), { scopes });
+    assert.deepEqual(await bytesOf(c, shared.storageKey as string), sharedBytes.full);
+    assert.equal(await bytesOf(c, priv.storageKey as string), null);
+  });
+
   it('a peer from before blobs answers unknown op: the round still succeeds', async () => {
     const a = await blobPeer('a');
     const b = await blobPeer('b');

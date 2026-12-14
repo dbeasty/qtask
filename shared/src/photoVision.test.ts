@@ -62,7 +62,7 @@ test('price drafts: unticked and invalid prices are left out', () => {
     prices: [
       { lineId: 'l1', subtaskPath: [], description: 'Yogurt', sourceText: 'GRK YOG', actualUnitPrice: 2.99, score: 0.9 },
       { lineId: 'l2', subtaskPath: ['s'], description: 'Nails', sourceText: 'NLS', actualUnitPrice: 6.5, currentActualUnitPrice: 6, score: 0.8 },
-      { lineId: 'l3', subtaskPath: [], description: 'Milk', sourceText: 'MLK', actualUnitPrice: 1.2, score: 0.7 },
+      { lineId: 'l3', subtaskPath: [], description: 'Milk', sourceText: 'MLK', actualUnitPrice: 0.2458, score: 0.7 },
     ],
     unmatched: [],
   };
