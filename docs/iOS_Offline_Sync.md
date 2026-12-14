@@ -93,7 +93,16 @@ On the iOS Simulator (iPhone 16), against a local server with the hub on and two
 - Reinstall and sign in: the account's data comes back from the server.
 - Bluetooth: the switch reaches the Swift radio, which reports that the Simulator has no Bluetooth. Phone-to-phone sharing was only exercised by the automated tests (the BLE tunnel, pairing and shared-mode rules run over a simulated radio), not on hardware.
 
-Tests: mobile `tsc` and Jest (68), the server's sync/hub/BLE suites (261), and `go test` for the Go core (including that its namespaces keep no history).
+Shopping and photos (simulator, iOS 26.5, Release build, local server, real vision model `gemma4:26b-a4b`):
+
+- With no account: a list with items, aisles and check-offs, and a receipt photo stored on the phone; all still there after a restart.
+- Signing in: the list and the photo's bytes reach the server unchanged, and the server's photos land on the phone.
+- Reading the receipt from the phone, applying the prices, finishing the trip, and the remembered price on the next "milk".
+- Not tried: the camera (the Simulator has none), an executor's account, and anything over Bluetooth on real phones.
+
+**Hermes is not V8.** `Buffer.subarray()` returned a plain `Uint8Array` on the phone, so photos failed there while every Jest test passed. `src/shims/buffer.ts` fixes it, and `offlineShopping.test.ts` makes V8 behave the same way.
+
+Tests: mobile `tsc` and Jest, the server's sync/hub/BLE suites, and `go test` for the Go core (including that its namespaces keep no history).
 
 ## Server side
 

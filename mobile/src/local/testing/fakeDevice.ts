@@ -73,6 +73,9 @@ export function fakeFileSystem() {
       if (!b) throw new Error('no such file');
       return new Uint8Array(b);
     }
+    async text() {
+      return new TextDecoder().decode(await this.bytes());
+    }
     delete() {
       if (!files.delete(this.uri)) throw new Error('no such file');
     }

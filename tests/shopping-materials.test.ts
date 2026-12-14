@@ -188,6 +188,17 @@ describe('shopping: material lines as items', () => {
       .set(auth(alice.token))
       .send({ description: 'Shingles', quantity: 4, unit: 'bundle', unitPrice: 30, store: 'Home Depot', category: 'Roofing' })
       .expect(201);
+    const bare = await request(app)
+      .post(`/api/tasks/${taskId}/materials`)
+      .set(auth(alice.token))
+      .send({ description: 'Chalk line' })
+      .expect(201);
+    assert.equal(
+      bare.body.task.materials.find((l: { _id: string }) => l._id === bare.body.lineId).quantity,
+      1,
+      'an item added without a quantity is one, not none'
+    );
+    await request(app).delete(`/api/tasks/${taskId}/materials/${bare.body.lineId}`).set(auth(alice.token)).expect(200);
     const lineId = added.body.lineId as string;
     await request(app)
       .patch(`/api/tasks/${taskId}/materials/${lineId}`)

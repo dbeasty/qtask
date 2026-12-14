@@ -588,10 +588,7 @@ tasksRouter.post('/:id/materials', validateBody(createMaterialSchema), async (re
   try {
     const userId = getUserId(req);
     // Fields left out may be filled from what this user last gave the item (Phase 7).
-    const result = await taskService.addMaterial(userId, String(req.params.id), materialPath(req.query), {
-      quantity: 0,
-      ...req.body,
-    });
+    const result = await taskService.addMaterial(userId, String(req.params.id), materialPath(req.query), req.body);
     if (!result) {
       res.status(404).json({ error: 'Task not found' });
       return;

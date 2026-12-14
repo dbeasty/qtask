@@ -8,6 +8,7 @@ import { AuthProvider, useAuth } from './src/auth/AuthContext';
 import { OfflineBanner } from './src/components/OfflineBanner';
 import { linking } from './src/navigation/linking';
 import { RootNavigator } from './src/navigation/RootNavigator';
+import { getPhotoOutbox } from './src/photos';
 import { startShoppingOutbox } from './src/shopping/shoppingSync';
 
 WebBrowser.maybeCompleteAuthSession();
@@ -30,8 +31,20 @@ const queryClient = new QueryClient({
   },
 });
 
-// Replays shopping check-offs queued while offline (persisted across restarts).
-startShoppingOutbox(queryClient);
+/**
+ * Sends what a previous run left waiting: shopping check-offs and photos. Only once the session
+ * is known, because until then the app cannot tell whether they belong in the device's own
+ * database or on the server.
+ */
+function StartOutboxes() {
+  const { status } = useAuth();
+  useEffect(() => {
+    if (status !== 'authenticated') return;
+    startShoppingOutbox(queryClient);
+    getPhotoOutbox();
+  }, [status]);
+  return null;
+}
 
 /** When a sync brings in changes from the server or a nearby device, the screens reload. */
 function RefreshOnSync() {
@@ -55,6 +68,7 @@ export default function App() {
       <QueryClientProvider client={queryClient}>
         <AuthProvider>
           <RefreshOnSync />
+          <StartOutboxes />
           <OfflineBanner />
           <NavigationContainer linking={linking}>
             <RootNavigator />
