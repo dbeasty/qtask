@@ -22,6 +22,7 @@ import {
   extractJsonObject,
   matchReceiptLines,
   matchScore,
+  paidPerUnit,
   normalizeForMatch,
   parseAmount,
   parseItemsAnswer,
@@ -157,6 +158,18 @@ describe('receipt matching', () => {
       ]
     );
     assert.deepEqual(unmatched.map((line) => line.text), ['CHOC CHIP COOKIES']);
+  });
+
+  it('spreads one receipt line over the quantity on the list, so the total stays what was paid', () => {
+    const per = (line: object, quantity: number, more: object[] = []) =>
+      paidPerUnit(line as never, quantity, [line, ...more] as never);
+    assert.equal(per({ text: 'EGGS FREE RNG 12', quantity: 1, price: 2.95, unitPrice: 2.95 }, 12), 0.2458);
+    assert.equal(per({ text: 'CHICKEN BRST', price: 11.25, unitPrice: 11.25 }, 1.5), 7.5);
+    assert.equal(per({ text: 'MILK', quantity: 2, price: 3.1, unitPrice: 1.55 }, 2), 1.55);
+    assert.equal(per({ text: 'YOGURT', quantity: 2, price: 5.98, unitPrice: 2.99 }, 3), 2.99, 'the receipt counts for itself');
+    const milk = { text: 'MILK', price: 1.5, unitPrice: 1.5 };
+    assert.equal(per(milk, 2, [{ ...milk }]), 1.5, 'the same item scanned twice');
+    assert.equal(per({ text: 'NAILS', unitPrice: 6.49 }, 2), 6.49);
   });
 });
 

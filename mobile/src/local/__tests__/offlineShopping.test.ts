@@ -25,6 +25,10 @@ import { PersistentStore } from '../persistentStore';
 import { photoStorage } from '../photoStorage';
 import { offline } from '../runtime';
 
+// Hermes has no Symbol.species for typed arrays: a Buffer's native subarray() is a plain
+// Uint8Array there. Make V8 do the same, or code that only fails on a phone passes here.
+Object.defineProperty(Buffer, Symbol.species, { value: Uint8Array });
+
 const fs = jest.requireMock('expo-file-system') as { File: any; files: Map<string, Uint8Array> };
 const ALICE = 'a'.repeat(24);
 const BOB = 'b'.repeat(24);

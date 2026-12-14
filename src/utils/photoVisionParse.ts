@@ -270,6 +270,23 @@ export interface MatchCandidate {
   subtaskPath: string[];
   description: string;
   actualUnitPrice?: number;
+  /** How many of the unit the list line is for (12 eggs, 1.5 kg). */
+  quantity?: number;
+}
+
+/**
+ * What was paid per unit *of the list line*. A receipt prints one carton of eggs at 2.95 where
+ * the list says 12 eggs, and the list multiplies by its own quantity, so a single receipt line
+ * is spread over it. A receipt that counts for itself (quantity above 1, its own unit price, or
+ * the same line printed several times) is already per unit.
+ */
+export function paidPerUnit(line: ParsedReceiptLine, listQuantity: number | undefined, receipt: ParsedReceiptLine[]): number | undefined {
+  const counted =
+    (line.quantity !== undefined && line.quantity > 1) ||
+    (line.unitPrice !== undefined && line.price !== undefined && line.unitPrice !== line.price) ||
+    receipt.filter((other) => other.text === line.text).length > 1;
+  if (counted || line.price === undefined || !listQuantity || listQuantity <= 0) return line.unitPrice;
+  return Math.round((line.price / listQuantity) * 10_000) / 10_000;
 }
 
 export interface ReceiptMatch<L extends ParsedReceiptLine = ParsedReceiptLine> {

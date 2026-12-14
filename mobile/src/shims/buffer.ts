@@ -6,6 +6,10 @@
  * v6.0.3 already DECODES the URL-safe alphabet inside 'base64' (base64-js maps '-' and '_'),
  * it only rejects the encoding NAME. So: from/write/byteLength map the name to 'base64';
  * toString encodes base64 and translates the alphabet and strips padding, like Node.
+ *
+ * And one Hermes gap: typed arrays there ignore Symbol.species, so `buf.subarray()` returns a
+ * plain Uint8Array without readUInt16BE, equals, toString(encoding)... Server code relies on it
+ * being a Buffer (image parsing, record framing), so subarray puts the prototype back.
  */
 
 import { Buffer } from 'buffer';
@@ -22,6 +26,11 @@ function patch(B: typeof Buffer): void {
   const b = B as unknown as Record<string | symbol, unknown>;
   if (b[PATCHED]) return;
   b[PATCHED] = true;
+
+  const plainSubarray = Uint8Array.prototype.subarray;
+  (B.prototype as unknown as { subarray: AnyFn }).subarray = function patchedSubarray(this: Buffer, start?: unknown, end?: unknown) {
+    return Object.setPrototypeOf(plainSubarray.call(this, start as number, end as number), B.prototype);
+  };
 
   let nativeOk = false;
   try {

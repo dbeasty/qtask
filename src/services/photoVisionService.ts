@@ -20,6 +20,7 @@ import { lineStatus } from '../utils/materialLine.js';
 import {
   matchReceiptLines,
   matchScore,
+  paidPerUnit,
   MATCH_THRESHOLD,
   parseItemsAnswer,
   parseReceiptAnswer,
@@ -209,6 +210,7 @@ function linesOf(task: TaskDoc, keep: (line: Line) => boolean): MatchCandidate[]
         lineId: String(line._id),
         subtaskPath: path,
         description: String(line.description ?? ''),
+        ...(Number(line.quantity) > 0 ? { quantity: Number(line.quantity) } : {}),
         ...(line.actualUnitPrice != null && Number.isFinite(actual) ? { actualUnitPrice: actual } : {}),
       });
     }
@@ -286,7 +288,7 @@ export class PhotoVisionService {
             description: line.description,
             sourceText: r.text,
             ...(r.quantity !== undefined ? { quantity: r.quantity } : {}),
-            actualUnitPrice: r.unitPrice!,
+            actualUnitPrice: paidPerUnit(r, line.quantity, receipt.lines)!,
             ...(line.actualUnitPrice !== undefined ? { currentActualUnitPrice: line.actualUnitPrice } : {}),
             score,
           })),
