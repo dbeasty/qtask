@@ -4,11 +4,15 @@
   "main": "index.ts",
   "dependencies": {
     "@react-native-async-storage/async-storage": "2.2.0",
+    "@noble/ciphers": "^2.5.0",
+    "@noble/curves": "^2.5.0",
+    "@noble/hashes": "^2.5.0",
     "@react-native-community/netinfo": "12.0.1",
     "@react-navigation/bottom-tabs": "^7.18.17",
     "@react-navigation/native": "^7.3.17",
     "@react-navigation/native-stack": "^7.18.9",
     "@tanstack/react-query": "^5.101.4",
+    "buffer": "^6.0.3",
     "expo": "~57.0.14",
     "expo-crypto": "~57.0.1",
     "expo-dev-client": "~57.0.13",
@@ -20,6 +24,7 @@
     "expo-secure-store": "~57.0.1",
     "expo-status-bar": "~57.0.1",
     "expo-web-browser": "~57.0.2",
+    "fflate": "^0.8.4",
     "react": "19.2.3",
     "react-native": "0.86.2",
     "react-native-safe-area-context": "~5.7.0",
@@ -27,6 +32,7 @@
   },
   "devDependencies": {
     "@types/jest": "^30.0.0",
+    "@types/node": "^24.19.4",
     "@types/react": "~19.2.2",
     "jest": "~29.7.0",
     "jest-expo": "~57.0.4",
@@ -34,8 +40,8 @@
   },
   "scripts": {
     "start": "expo start",
-    "android": "expo start --android",
-    "ios": "expo start --ios",
+    "android": "expo run:android",
+    "ios": "expo run:ios",
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
     "test": "jest"
@@ -45,7 +51,27 @@
     "preset": "jest-expo",
     "moduleNameMapper": {
       "^@qtask/shared$": "<rootDir>/../shared/src/index.ts",
-      "^@qtask/shared/(.*)$": "<rootDir>/../shared/src/$1"
-    }
+      "^@qtask/shared/(.*)$": "<rootDir>/../shared/src/$1",
+      "^@qtask/server/(.*)$": "<rootDir>/../src/$1",
+      "^node:crypto$": "<rootDir>/src/shims/crypto.ts",
+      "^node:zlib$": "<rootDir>/src/shims/zlib.ts",
+      "^node:util$": "<rootDir>/src/shims/util.ts",
+      "^node:events$": "<rootDir>/src/shims/events.ts",
+      "^node:fs$": "<rootDir>/src/shims/fs.ts",
+      "^node:fs/promises$": "<rootDir>/src/shims/fs.ts",
+      "^node:path$": "<rootDir>/src/shims/path.ts",
+      "^node:os$": "<rootDir>/src/shims/os.ts",
+      "^(node:)?net$": "<rootDir>/src/shims/net.ts",
+      "^buffer$": "<rootDir>/node_modules/buffer/index.js",
+      "^(\\.{1,2}/.*)\\.js$": "$1"
+    },
+    "transformIgnorePatterns": [
+      "/node_modules/(?!(.pnpm|react-native|@react-native|@react-native-community|expo|@expo|@expo-google-fonts|react-navigation|@react-navigation|@sentry/react-native|native-base|@noble|fflate))",
+      "/node_modules/react-native-reanimated/plugin/",
+      "/node_modules/@react-native/babel-preset/"
+    ],
+    "modulePaths": [
+      "<rootDir>/node_modules"
+    ]
   }
 }

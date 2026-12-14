@@ -1,3 +1,5 @@
+// Node globals (Buffer, process, timer unref) for the shared sync code. Must stay first.
+import './src/shims/install';
 import { registerRootComponent } from 'expo';
 
 import App from './App';

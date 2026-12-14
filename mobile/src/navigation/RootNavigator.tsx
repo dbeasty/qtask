@@ -11,6 +11,7 @@ import { ProjectsScreen } from '../screens/ProjectsScreen';
 import { SearchScreen } from '../screens/SearchScreen';
 import { ServerSetupScreen } from '../screens/ServerSetupScreen';
 import { ShoppingModeScreen } from '../screens/ShoppingModeScreen';
+import { SyncScreen } from '../screens/SyncScreen';
 import { TaskDetailScreen } from '../screens/TaskDetailScreen';
 import { TaskListScreen } from '../screens/TaskListScreen';
 
@@ -48,13 +49,24 @@ function NotificationsStack() {
   );
 }
 
+function SyncStack() {
+  return (
+    <Stack.Navigator>
+      <Stack.Screen name="SyncHome" component={SyncScreen} options={{ title: 'Sync & devices' }} />
+    </Stack.Navigator>
+  );
+}
+
 function AuthenticatedTabs() {
-  const unreadCount = useUnreadCount();
+  // Invites and notifications are the server's; a device used without an account has none.
+  const { accountless, offlineCapable } = useAuth();
+  const unreadCount = useUnreadCount(!accountless);
 
   return (
     <Tab.Navigator screenOptions={{ headerShown: false }}>
       <Tab.Screen name="ProjectsTab" component={ProjectsStack} options={{ title: 'Projects' }} />
       <Tab.Screen name="SearchTab" component={SearchStack} options={{ title: 'Search' }} />
+      {accountless ? null : (
       <Tab.Screen
         name="NotificationsTab"
         component={NotificationsStack}
@@ -63,6 +75,8 @@ function AuthenticatedTabs() {
           tabBarBadge: unreadCount > 0 ? unreadCount : undefined,
         }}
       />
+      )}
+      {offlineCapable ? <Tab.Screen name="SyncTab" component={SyncStack} options={{ title: 'Sync' }} /> : null}
     </Tab.Navigator>
   );
 }

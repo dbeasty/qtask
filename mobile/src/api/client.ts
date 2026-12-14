@@ -18,6 +18,11 @@ import type {
   UpdateTaskInput,
 } from '@qtask/shared';
 import { clearStoredToken, getServerUrl, getStoredToken, setStoredToken } from '../config/storage';
+import { dataMode } from '../local/mode';
+
+// Loaded on first use only: it pulls in the sync engine and the native database, which
+// the online-only app (and the jest tests of this file) never need.
+const local = () => require('../local/localApi') as typeof import('../local/localApi');
 
 export class ApiError extends Error {
   status: number;
@@ -143,36 +148,49 @@ export async function logout(): Promise<void> {
 }
 
 export async function listProjects(): Promise<Project[]> {
+  if (dataMode() === 'local') return local().listProjects();
+  const body = await request<{ projects: Project[] }>('/api/projects');
+  return body.projects;
+}
+
+/** The server's project list, whatever the data mode (offline mode learns people's names from it). */
+export async function listRemoteProjects(): Promise<Project[]> {
   const body = await request<{ projects: Project[] }>('/api/projects');
   return body.projects;
 }
 
 export async function listTasks(projectId?: string): Promise<Task[]> {
+  if (dataMode() === 'local') return local().listTasks(projectId);
   const query = projectId ? `?projectId=${encodeURIComponent(projectId)}` : '';
   const body = await request<{ tasks: Task[] }>(`/api/tasks${query}`);
   return body.tasks;
 }
 
 export async function getTask(id: string): Promise<Task> {
+  if (dataMode() === 'local') return local().getTask(id);
   const body = await request<{ task: Task }>(`/api/tasks/${id}`);
   return body.task;
 }
 
 export async function createTask(input: CreateTaskInput): Promise<Task> {
+  if (dataMode() === 'local') return local().createTask(input);
   const body = await request<{ task: Task }>('/api/tasks', { method: 'POST', body: input });
   return body.task;
 }
 
 export async function updateTask(id: string, input: UpdateTaskInput): Promise<Task> {
+  if (dataMode() === 'local') return local().updateTask(id, input);
   const body = await request<{ task: Task }>(`/api/tasks/${id}`, { method: 'PATCH', body: input });
   return body.task;
 }
 
 export async function deleteTask(id: string): Promise<void> {
+  if (dataMode() === 'local') return local().deleteTask(id);
   await request(`/api/tasks/${id}`, { method: 'DELETE' });
 }
 
 export async function createProject(input: { name: string; description?: string }): Promise<Project> {
+  if (dataMode() === 'local') return local().createProject(input);
   const body = await request<{ project: Project }>('/api/projects', { method: 'POST', body: input });
   return body.project;
 }
@@ -181,6 +199,7 @@ export async function updateProject(
   id: string,
   input: { name?: string; description?: string | null }
 ): Promise<Project> {
+  if (dataMode() === 'local') return local().updateProject(id, input);
   const body = await request<{ project: Project }>(`/api/projects/${id}`, {
     method: 'PATCH',
     body: input,
@@ -189,10 +208,12 @@ export async function updateProject(
 }
 
 export async function deleteProject(id: string): Promise<void> {
+  if (dataMode() === 'local') return local().deleteProject(id);
   await request(`/api/projects/${id}`, { method: 'DELETE' });
 }
 
 export async function search(query: string): Promise<SearchResults> {
+  if (dataMode() === 'local') return local().search(query);
   return request(`/api/search?q=${encodeURIComponent(query)}`);
 }
 

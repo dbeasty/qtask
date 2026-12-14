@@ -6,8 +6,9 @@ import { unreadNotificationCount } from '../api/client';
 // approach the plan calls for.
 const POLL_INTERVAL_MS = 30_000;
 
-export function useUnreadCount(): number {
+export function useUnreadCount(enabled = true): number {
   const { data } = useQuery({
+    enabled,
     queryKey: ['unread-count'],
     queryFn: unreadNotificationCount,
     refetchInterval: POLL_INTERVAL_MS,

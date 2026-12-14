@@ -2,12 +2,32 @@
   "extends": "expo/tsconfig.base",
   "compilerOptions": {
     "strict": true,
-    "types": ["jest"],
+    "types": [
+      "jest",
+      "node"
+    ],
     "paths": {
-      "@qtask/shared": ["../shared/src/index.ts"],
-      "@qtask/shared/*": ["../shared/src/*"]
+      "@qtask/shared": [
+        "../shared/src/index.ts"
+      ],
+      "@qtask/shared/*": [
+        "../shared/src/*"
+      ],
+      "@qtask/server": [
+        "../src"
+      ],
+      "@qtask/server/*": [
+        "../src/*"
+      ]
     }
   },
-  "include": ["**/*.ts", "**/*.tsx", "../shared/src/**/*.ts"],
-  "exclude": ["../shared/src/**/*.test.ts"]
+  "include": [
+    "**/*.ts",
+    "**/*.tsx",
+    "../shared/src/**/*.ts",
+    "../src/types/express.d.ts"
+  ],
+  "exclude": [
+    "../shared/src/**/*.test.ts"
+  ]
 }

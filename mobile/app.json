@@ -8,7 +8,8 @@
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.anonymous.qtask-mobile"
     },
     "android": {
       "adaptiveIcon": {
@@ -39,7 +40,8 @@
           "isAndroidBackgroundLocationEnabled": false,
           "isIosBackgroundLocationEnabled": false
         }
-      ]
+      ],
+      "./modules/qtask-native/plugin/withQtaskNative.js"
     ]
   }
 }
