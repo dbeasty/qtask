@@ -556,7 +556,8 @@ export class SyncEngine {
     }
     this.commit(rec);
     const hints = new Set([...projectHintsFor(wire.coll, wire.id, current), ...projectHintsFor(wire.coll, wire.id, finalDoc)]);
-    this.touched.set(key, { coll: wire.coll, id: wire.id, projectHints: [...hints] });
+    const created = (!current && !!finalDoc) || this.touched.get(key)?.created;
+    this.touched.set(key, { coll: wire.coll, id: wire.id, projectHints: [...hints], ...(created ? { created: true } : {}) });
     return { applied: true, conflicts: conflictCount };
   }
 

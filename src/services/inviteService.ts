@@ -49,6 +49,8 @@ export type SerializedInvite = {
   expiresAt: string;
   respondedAt?: string;
   createdAt: string;
+  /** Accepting also joins the inviter's household (sent from household settings). */
+  addToHousehold: boolean;
 };
 
 export type PublicInvitePreview = Omit<SerializedInvite, 'token'>;
@@ -65,6 +67,7 @@ type LeanInvite = {
   expiresAt: Date;
   respondedAt?: Date;
   createdAt: Date;
+  addToHousehold?: boolean;
 };
 
 async function serializeInvite(invite: LeanInvite): Promise<SerializedInvite> {
@@ -92,6 +95,7 @@ async function serializeInvite(invite: LeanInvite): Promise<SerializedInvite> {
     expiresAt: invite.expiresAt.toISOString(),
     respondedAt: invite.respondedAt?.toISOString(),
     createdAt: invite.createdAt.toISOString(),
+    addToHousehold: invite.addToHousehold === true,
   };
 }
 
@@ -106,7 +110,7 @@ export class InviteService {
   async createInvite(
     userId: string,
     projectId: string,
-    input: { email?: string; userId?: string; role?: CollaboratorRole }
+    input: { email?: string; userId?: string; role?: CollaboratorRole; addToHousehold?: boolean }
   ): Promise<SerializedInvite> {
     await projectService.assertProjectAccess(userId, projectId, 'owner');
 
@@ -181,6 +185,7 @@ export class InviteService {
       status: 'pending',
       token,
       expiresAt,
+      addToHousehold: input.addToHousehold === true,
     });
 
     await sendProjectInviteEmail({
@@ -272,6 +277,25 @@ export class InviteService {
       userId,
       invite.role as CollaboratorRole
     );
+
+    // Sharing a "just me" project by invite was a deliberate decision about this one
+    // project: it is now shared by hand, so it stops reading as private — and, like
+    // any 'custom' project, a household change never reaches it.
+    const sharedProject = await projectDocs().findById(String(invite.projectId), { select: 'shareMode' });
+    if (sharedProject?.shareMode === 'private') {
+      await projectDocs().updateOne({ _id: String(invite.projectId) }, { $set: { shareMode: 'custom' } });
+    }
+
+    if (invite.addToHousehold) {
+      // Sent from household settings: accepting joins the inviter's household, which
+      // backfills every project of theirs that follows it — not just this one.
+      const { householdService } = await import('./householdService.js');
+      await householdService.addMemberOnInviteAccept(
+        invite.inviterUserId,
+        userId,
+        invite.role as CollaboratorRole
+      );
+    }
 
     invite.status = 'accepted';
     invite.inviteeUserId = userId;

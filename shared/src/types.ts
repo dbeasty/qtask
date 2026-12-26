@@ -160,6 +160,21 @@ export interface Subtask {
 export type CollaboratorRole = 'editor' | 'executor' | 'viewer' | 'manager';
 export type ProjectRole = 'owner' | CollaboratorRole;
 
+/**
+ * Who a project is shared with, as an intent: 'household' follows your household as
+ * it changes, 'private' is just you, 'custom' is whoever it was shared with by hand
+ * (or, for a sub-project, whoever its parent is shared with).
+ */
+export type ShareMode = 'household' | 'custom' | 'private';
+
+/** Someone in your household: new projects are shared with them by default. */
+export interface HouseholdMember {
+  userId: string;
+  email: string;
+  displayName?: string;
+  role: CollaboratorRole;
+}
+
 export interface UserSummary {
   userId: string;
   displayName?: string;
@@ -233,6 +248,7 @@ export interface Project {
   progressShare?: number;
   hourlyRate?: number;
   trackingRollup?: ProjectTrackingRollup;
+  shareMode: ShareMode;
   role: ProjectRole;
   canEdit: boolean;
   canUpdateStatus: boolean;
@@ -470,6 +486,8 @@ export interface ProjectInvite {
   expiresAt: string;
   respondedAt?: string;
   createdAt: string;
+  /** Accepting also joins the inviter's household. */
+  addToHousehold?: boolean;
 }
 
 export type PublicProjectInvite = Omit<ProjectInvite, 'token'>;

@@ -211,7 +211,28 @@ describe('shopping on the phone, with no account and no network', () => {
   });
 });
 
+describe('who a project is for', () => {
+  it('stays private without an account, whatever was asked', async () => {
+    expect((await client.createProject({ name: 'Mine', shareMode: 'household' })).shareMode).toBe('private');
+    expect((await client.createProject({ name: 'Mine too' })).shareMode).toBe('private');
+  });
+});
+
 describe('with the server', () => {
+  it('records the choice for the server to act on, and nobody until then', async () => {
+    online = true;
+    await setMode({ mode: 'local', accountless: false });
+    await offline.connectCloud(HUB, () => 'token');
+    await offline.syncNow();
+    const made = await client.createProject({ name: 'Ours', shareMode: 'household' });
+    expect(made).toMatchObject({ shareMode: 'household', collaborators: [] });
+    expect((await client.createProject({ name: 'Just me', shareMode: 'private' })).shareMode).toBe('private');
+    await offline.syncNow();
+    expect(await hubStore.collection('projects').findById(made._id)).toMatchObject({ userId: ALICE, shareMode: 'household' });
+    const before = await hubStore.collection('projects').find({ name: 'Mine' });
+    expect(before.map((p) => p.shareMode)).toEqual(['private']);
+  });
+
   it('sends what was made offline, photos included, once the phone signs in', async () => {
     const list = await newList('Offline list');
     await client.addMaterial(list._id, { description: 'Butter' });

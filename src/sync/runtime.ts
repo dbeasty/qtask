@@ -31,6 +31,18 @@ async function queueEmbeddings(touched: ReadonlyArray<TouchedDoc>): Promise<void
   for (let i = 0; i < jobs.length; i += 50) await Promise.all(jobs.slice(i, i + 50).map((run) => run()));
 }
 
+/**
+ * A project made on a device arrives saying "household" but without the people: users never
+ * replicate, so only the hub knows who they are. It fills them in before the push is
+ * answered, and the device gets them back in the same round.
+ */
+async function applyHouseholds(touched: ReadonlyArray<TouchedDoc>): Promise<void> {
+  const arrived = touched.filter((doc) => doc.coll === 'projects' && doc.created).map((doc) => doc.id);
+  if (arrived.length === 0) return;
+  const { householdService } = await import('../services/householdService.js');
+  await householdService.applyToArrivedProjects(arrived);
+}
+
 let hubEngine: SyncEngine | undefined;
 let persistence: FileMetaPersistence | undefined;
 
@@ -67,7 +79,15 @@ export async function installHubSync(store: DataStore, env: NodeJS.ProcessEnv = 
   }
   const tracked = new SyncDataStore(store, meta);
   const engine = new SyncEngine({ store: tracked, meta, role: 'hub', derived: createDefaultDerived(),
-    afterApply: queueEmbeddings,
+    afterApply: async (touched) => {
+      try {
+        await applyHouseholds(touched);
+      } catch (error) {
+        // Nobody gains access; failing the push would not help, its documents are stored.
+        log.error('could not share projects from a device with the household', { error: (error as Error).message });
+      }
+      await queueEmbeddings(touched);
+    },
   });
   hubEngine = engine;
   // Baseline after the caller has connected; connectData() calls init() below.

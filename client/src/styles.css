@@ -5439,3 +5439,31 @@ button.expense-tree-meta:hover {
   gap: 0.5rem;
   margin-top: 1rem;
 }
+
+/* Who a new project is shared with (ShareModeControl). */
+.share-mode-options {
+  display: flex;
+  gap: 0.35rem;
+  max-width: 26rem;
+}
+
+.share-mode-hint {
+  margin: 0.35rem 0 0;
+  font-size: 0.85rem;
+}
+
+.share-mode-people {
+  border: none;
+  margin: 0.35rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.share-mode-person {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.9rem;
+}

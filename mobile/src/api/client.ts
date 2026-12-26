@@ -1,6 +1,8 @@
 import type {
   AppNotification,
   AuthUser,
+  CollaboratorRole,
+  HouseholdMember,
   CreateTaskInput,
   LoginResult,
   MaterialChangeResult,
@@ -14,6 +16,8 @@ import type {
   Store,
   StoreLocation,
   StoreLocationInput,
+  ShareContact,
+  ShareMode,
   Task,
   UpdateTaskInput,
 } from '@qtask/shared';
@@ -192,10 +196,61 @@ export async function deleteTask(id: string): Promise<void> {
   await request(`/api/tasks/${id}`, { method: 'DELETE' });
 }
 
-export async function createProject(input: { name: string; description?: string }): Promise<Project> {
+export async function createProject(input: {
+  name: string;
+  description?: string;
+  /** Defaults to 'household'. Choosing people ('custom') is done on the web. */
+  shareMode?: Exclude<ShareMode, 'custom'>;
+}): Promise<Project> {
   if (dataMode() === 'local') return local().createProject(input);
   const body = await request<{ project: Project }>('/api/projects', { method: 'POST', body: input });
   return body.project;
+}
+
+export async function listShareContacts(): Promise<ShareContact[]> {
+  const body = await request<{ contacts: ShareContact[] }>('/api/projects/share-contacts');
+  return body.contacts;
+}
+
+export async function listHousehold(): Promise<HouseholdMember[]> {
+  const body = await request<{ members: HouseholdMember[] }>('/api/household');
+  return body.members;
+}
+
+/** A household change is made on the server and alters who projects are shared with: fetch that. */
+async function pullSharing(): Promise<void> {
+  if (dataMode() === 'local') await offlineRuntime().syncNow();
+}
+
+/** Adds someone who has already accepted an invite from you. */
+export async function addHouseholdMember(input: {
+  userId: string;
+  role?: CollaboratorRole;
+}): Promise<HouseholdMember[]> {
+  const body = await request<{ members: HouseholdMember[] }>('/api/household', { method: 'POST', body: input });
+  await pullSharing();
+  return body.members;
+}
+
+/** Invites anyone by email; they join the household when they accept. */
+export async function inviteToHousehold(input: {
+  email: string;
+  role?: CollaboratorRole;
+}): Promise<ProjectInvite> {
+  const body = await request<{ invite: ProjectInvite }>('/api/household/invites', {
+    method: 'POST',
+    body: input,
+  });
+  return body.invite;
+}
+
+export async function removeHouseholdMember(userId: string): Promise<HouseholdMember[]> {
+  const body = await request<{ members: HouseholdMember[] }>(
+    `/api/household/${encodeURIComponent(userId)}`,
+    { method: 'DELETE' }
+  );
+  await pullSharing();
+  return body.members;
 }
 
 export async function updateProject(

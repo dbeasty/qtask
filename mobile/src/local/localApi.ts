@@ -11,7 +11,7 @@
  * Every write goes through the sync engine's tracked store, so it is captured for sync.
  */
 
-import type { CreateTaskInput, Project, SearchResults, Task, UpdateTaskInput } from '@qtask/shared';
+import type { CreateTaskInput, Project, SearchResults, ShareMode, Task, UpdateTaskInput } from '@qtask/shared';
 import type { Doc } from '@qtask/server/data/types';
 import { applyPercentComplete } from '@qtask/server/utils/percentComplete';
 import { DEFAULT_PROJECT_CREATED_AT, LOCAL_OWNER_ID, defaultProjectIdFor } from '@qtask/server/local/owner';
@@ -77,6 +77,7 @@ async function serializeProject(project: Doc): Promise<Project> {
     percentComplete: Number(project.percentComplete ?? 0),
     progressShare: (project.progressShare as number | undefined) ?? undefined,
     hourlyRate: (project.hourlyRate as number | undefined) ?? undefined,
+    shareMode: (project.shareMode as ShareMode | undefined) ?? 'custom',
     role,
     canEdit: canEditProject(role),
     canUpdateStatus: canUpdateStatus(role),
@@ -124,6 +125,7 @@ async function ensureDefaultProject(): Promise<string> {
     createdAt: DEFAULT_PROJECT_CREATED_AT,
     userId: uid,
     name: DEFAULT_PROJECT_NAME,
+    shareMode: 'private',
     collaborators: [],
     parentId: null,
     sortOrder: 0,
@@ -145,7 +147,17 @@ export async function listProjects(): Promise<Project[]> {
   return Promise.all(docs.map(serializeProject));
 }
 
-export async function createProject(input: { name: string; description?: string }): Promise<Project> {
+/**
+ * Records who the project is meant for; the people are filled in by the server when it
+ * arrives there (householdService.applyToArrivedProjects), because the phone does not hold
+ * the household. Until then only its owner has it, also over Bluetooth. Without an account
+ * there is no household, and signing in later must not share what was made before.
+ */
+export async function createProject(input: {
+  name: string;
+  description?: string;
+  shareMode?: Exclude<ShareMode, 'custom'>;
+}): Promise<Project> {
   const store = await ready();
   const uid = me();
   const last = await store
@@ -155,6 +167,7 @@ export async function createProject(input: { name: string; description?: string 
     userId: uid,
     name: input.name,
     description: input.description,
+    shareMode: uid === LOCAL_OWNER_ID ? 'private' : (input.shareMode ?? 'household'),
     parentId: null,
     sortOrder: last ? Number(last.sortOrder ?? 0) + 1 : 0,
     status: 'todo',
