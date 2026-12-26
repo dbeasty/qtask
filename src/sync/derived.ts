@@ -28,6 +28,8 @@ export interface TouchedDoc {
   id: string;
   /** Projects the document belonged to before it was changed or deleted. */
   projectHints?: string[];
+  /** The document did not exist here before: a peer created it. */
+  created?: boolean;
 }
 
 function projectIdsOf(doc: Doc | null | undefined): string[] {

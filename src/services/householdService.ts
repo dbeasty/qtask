@@ -163,6 +163,54 @@ export class HouseholdService {
     return this.listMembers(userId);
   }
 
+  /**
+   * Shares projects that were created on a device (offline, or on a phone, which always
+   * writes locally first) and have just reached the server. A device cannot do this
+   * itself: it has no user documents, and a household it remembered could be out of date
+   * and hand a project to someone who has since been removed. So it records only the
+   * intent, and the household applied here is the one the owner has now.
+   *
+   * Only for projects new to the server: later syncs must not undo a removal made on one
+   * project. A sub-project follows its top project, whichever of the two arrives first.
+   */
+  async applyToArrivedProjects(projectIds: string[]): Promise<void> {
+    const arrived = new Set(projectIds);
+    for (const id of projectIds) {
+      const project = await projectDocs().findById(id);
+      if (!project || project.staging) continue;
+      const top = await this.topProject(project);
+      if (!top || top.shareMode !== 'household' || top.userId !== project.userId) continue;
+
+      if (String(top._id) === id) {
+        const owner = await userDocs().findById(project.userId, { select: 'household' });
+        for (const member of owner?.household ?? []) {
+          if (!isCollaboratorRole(member.role)) continue;
+          await projectService.grantCollaboratorAccess(id, member.userId, member.role);
+        }
+      } else if (!arrived.has(String(top._id))) {
+        // The top project's people, not the household: someone may have been taken off it.
+        for (const c of top.collaborators ?? []) {
+          if (!isCollaboratorRole(c.role)) continue;
+          await projectService.grantCollaboratorAccess(id, c.userId, c.role);
+        }
+      }
+    }
+  }
+
+  /** The project at the top of `project`'s tree; undefined when a parent is missing. */
+  private async topProject(project: ProjectDoc): Promise<ProjectDoc | undefined> {
+    const seen = new Set<string>();
+    let current = project;
+    while (current.parentId) {
+      if (seen.has(String(current._id))) return undefined;
+      seen.add(String(current._id));
+      const parent = await projectDocs().findById(String(current.parentId));
+      if (!parent) return undefined;
+      current = parent;
+    }
+    return current;
+  }
+
   private async applyMember(
     userId: string,
     memberUserId: string,

@@ -199,10 +199,8 @@ export async function deleteTask(id: string): Promise<void> {
 export async function createProject(input: {
   name: string;
   description?: string;
-  /** Defaults to 'household' on the server. */
-  shareMode?: ShareMode;
-  /** For 'custom': people who have already accepted an invite from you. */
-  collaborators?: Array<{ userId: string; role?: CollaboratorRole }>;
+  /** Defaults to 'household'. Choosing people ('custom') is done on the web. */
+  shareMode?: Exclude<ShareMode, 'custom'>;
 }): Promise<Project> {
   if (dataMode() === 'local') return local().createProject(input);
   const body = await request<{ project: Project }>('/api/projects', { method: 'POST', body: input });
@@ -219,12 +217,18 @@ export async function listHousehold(): Promise<HouseholdMember[]> {
   return body.members;
 }
 
+/** A household change is made on the server and alters who projects are shared with: fetch that. */
+async function pullSharing(): Promise<void> {
+  if (dataMode() === 'local') await offlineRuntime().syncNow();
+}
+
 /** Adds someone who has already accepted an invite from you. */
 export async function addHouseholdMember(input: {
   userId: string;
   role?: CollaboratorRole;
 }): Promise<HouseholdMember[]> {
   const body = await request<{ members: HouseholdMember[] }>('/api/household', { method: 'POST', body: input });
+  await pullSharing();
   return body.members;
 }
 
@@ -245,6 +249,7 @@ export async function removeHouseholdMember(userId: string): Promise<HouseholdMe
     `/api/household/${encodeURIComponent(userId)}`,
     { method: 'DELETE' }
   );
+  await pullSharing();
   return body.members;
 }
 

@@ -11,8 +11,11 @@ import {
   View,
 } from 'react-native';
 import { createProject, listHousehold, listProjects } from '../api/client';
+import { useAuth } from '../auth/AuthContext';
 
-const SHARE_OPTIONS: Array<{ mode: ShareMode; label: string }> = [
+type PhoneShareMode = Exclude<ShareMode, 'custom'>;
+
+const SHARE_OPTIONS: Array<{ mode: PhoneShareMode; label: string }> = [
   { mode: 'household', label: 'Household' },
   { mode: 'private', label: 'Just me' },
 ];
@@ -26,20 +29,22 @@ function shareLabel(project: Project): string | null {
 
 export function ProjectsScreen({ navigation }: any) {
   const queryClient = useQueryClient();
+  // A household belongs to an account; a phone used without one has nobody to share with.
+  const { accountless } = useAuth();
   const [newName, setNewName] = useState('');
   // "Choose people" lives on the web, where the member picker is; a phone offers the
   // two choices that need no picking.
-  const [shareMode, setShareMode] = useState<ShareMode>('household');
+  const [shareMode, setShareMode] = useState<PhoneShareMode>('household');
 
   useLayoutEffect(() => {
     navigation.setOptions({
-      headerRight: () => (
+      headerRight: () => accountless ? null : (
         <TouchableOpacity onPress={() => navigation.navigate('Household')} accessibilityRole="button">
           <Text style={styles.headerButton}>Household</Text>
         </TouchableOpacity>
       ),
     });
-  }, [navigation]);
+  }, [navigation, accountless]);
 
   const { data, isLoading, error, refetch, isRefetching } = useQuery({
     queryKey: ['projects'],
@@ -49,6 +54,7 @@ export function ProjectsScreen({ navigation }: any) {
   const { data: household } = useQuery({
     queryKey: ['household'],
     queryFn: listHousehold,
+    enabled: !accountless,
   });
 
   const createNew = useMutation({
@@ -60,7 +66,8 @@ export function ProjectsScreen({ navigation }: any) {
     },
   });
 
-  const householdSize = household?.length ?? 0;
+  // Undefined while offline: the household is only on the server.
+  const householdSize = household?.length;
 
   if (isLoading) {
     return (
@@ -114,6 +121,7 @@ export function ProjectsScreen({ navigation }: any) {
           </View>
         )}
       />
+      {accountless ? null : (
       <View style={styles.shareRow}>
         {SHARE_OPTIONS.map((option) => (
           <TouchableOpacity
@@ -131,11 +139,14 @@ export function ProjectsScreen({ navigation }: any) {
         <Text style={styles.shareHint}>
           {shareMode === 'private'
             ? 'Only you'
-            : householdSize === 0
-              ? 'Household is empty'
-              : `${householdSize} ${householdSize === 1 ? 'person' : 'people'}`}
+            : householdSize === undefined
+              ? 'Shared once synced'
+              : householdSize === 0
+                ? 'Household is empty'
+                : `${householdSize} ${householdSize === 1 ? 'person' : 'people'}`}
         </Text>
       </View>
+      )}
       <View style={styles.addRow}>
         <TextInput
           style={styles.addInput}

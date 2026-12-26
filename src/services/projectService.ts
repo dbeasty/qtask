@@ -545,7 +545,10 @@ export class ProjectService {
   ) {
     let ownerUserId = userId;
     let inheritedCollaborators: Array<{ userId: string; role: CollaboratorRole }> = [];
-    const shareMode: ShareMode = parentId ? 'custom' : (options?.shareMode ?? 'household');
+    // The Mac app's local store has no household and its form offers no choice, so nobody
+    // there chose to share: 'household' would share the project once it synced to an account.
+    const defaultMode: ShareMode = isLocalMode() ? 'private' : 'household';
+    const shareMode: ShareMode = parentId ? 'custom' : (options?.shareMode ?? defaultMode);
 
     if (parentId) {
       if (staging) {
