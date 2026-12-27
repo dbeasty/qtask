@@ -1,10 +1,13 @@
 import {
+  anyAssigned,
   itemKeyOf,
   parseShoppingList,
+  projectMembers,
   sameStoreName,
   shoppingTotals,
   type CadenceSuggestion,
   type ItemStatus,
+  type Project,
   type StoreLocationInput,
   type Task,
 } from '@qtask/shared';
@@ -27,8 +30,10 @@ import {
   dismissShoppingSuggestion,
   finishShoppingTrip,
   getTask,
+  listProjects,
   setShoppingStaples,
 } from '../api/client';
+import { useAuth } from '../auth/AuthContext';
 import { ShoppingExtras } from '../components/shopping/ShoppingExtras';
 import { WhereWasItModal } from '../components/shopping/WhereWasItModal';
 import { ShoppingEditModal, type ShoppingEditValues } from '../components/shopping/ShoppingEditModal';
@@ -41,6 +46,7 @@ import { flushShoppingOutbox, shoppingOutbox, useOutboxSnapshot, useShoppingActi
 import {
   applyPendingOps,
   editPatch,
+  filterByAssignee,
   flattenTaskLines,
   formatMoney,
   storesOf,
@@ -77,10 +83,24 @@ export function ShoppingModeScreen({ route, navigation }: any) {
   const outbox = useOutboxSnapshot();
   const actions = useShoppingActions(taskId);
   const photoAccess = usePhotoAccess(task);
+  const { user } = useAuth();
+  const currentUserId = user?.id;
+  // Same cache as usePhotoAccess: the task's project gives who can be asked to pick something up.
+  const { data: projects } = useQuery({ queryKey: ['projects'], queryFn: listProjects });
+  const projectId = task?.projectId ?? task?.projectIds?.[0];
+  const project: Project | undefined = projects?.find((p) => p._id === projectId);
+  const members = useMemo(() => projectMembers(project), [project]);
+  const canAssign = members.length > 1;
+  const nameOf = (userId: string | undefined): string | null => {
+    if (!userId) return null;
+    if (userId === currentUserId) return 'you';
+    return members.find((m) => m.userId === userId)?.name ?? 'someone';
+  };
 
   const [quickAdd, setQuickAdd] = useState('');
   const [groupBy, setGroupBy] = useState<GroupBy>('category');
   const [storeFilter, setStoreFilter] = useState<string | null>(null);
+  const [justMine, setJustMine] = useState(false);
   const [askPrice, setAskPrice] = useState(false);
   const [showCart, setShowCart] = useState(false);
   const [showSetAside, setShowSetAside] = useState(false);
@@ -116,10 +136,20 @@ export function ShoppingModeScreen({ route, navigation }: any) {
   const savedStore = shopping.activeStore;
   const { locations } = shopping;
   const canUseStores = !!shopping.context?.canUseStores && photoAccess.canUpdateStatus;
-  const visible = useMemo(() => linesForStore(allLines, activeStore), [allLines, activeStore]);
+  const claimed = canAssign && anyAssigned(allLines.map((l) => l.line));
+  const activeGroupBy: GroupBy = groupBy === 'assignee' && !canAssign ? 'category' : groupBy;
+  const visible = useMemo(
+    () =>
+      filterByAssignee(linesForStore(allLines, activeStore), claimed && justMine ? 'mine' : 'all', currentUserId),
+    [allLines, activeStore, claimed, justMine, currentUserId]
+  );
   const grouped = useMemo(
-    () => sectionsForStore(visible, groupBy, savedStore, locations),
-    [visible, groupBy, savedStore, locations]
+    () =>
+      sectionsForStore(visible, activeGroupBy, savedStore, locations, {
+        currentUserId,
+        nameOf: (id) => members.find((m) => m.userId === id)?.name ?? null,
+      }),
+    [visible, activeGroupBy, savedStore, locations, currentUserId, members]
   );
 
   // Opt-in, on the phone only: pick the saved store the phone is at when shopping mode opens.
@@ -191,6 +221,17 @@ export function ShoppingModeScreen({ route, navigation }: any) {
       setWhereFor(item);
     }
   };
+
+  const setAssignee = (item: ShoppingLine, assigneeId: string | null) => {
+    void actions.patch(item.line._id, { assigneeId }, item.path);
+  };
+  // Claim an unclaimed item for yourself (any role that can check off); take one from someone else only as an editor.
+  const mayClaim = (item: ShoppingLine) =>
+    canAssign &&
+    Boolean(currentUserId) &&
+    (item.line.status ?? 'needed') === 'needed' &&
+    item.line.assigneeId !== currentUserId &&
+    (photoAccess.canEdit || !item.line.assigneeId);
 
   const onTap = (item: ShoppingLine) => {
     const status = item.line.status ?? 'needed';
@@ -405,21 +446,32 @@ export function ShoppingModeScreen({ route, navigation }: any) {
 
       <View style={styles.controls}>
         <View style={styles.segment}>
-          {(['category', 'store'] as const).map((g) => (
+          {(canAssign ? (['category', 'store', 'assignee'] as const) : (['category', 'store'] as const)).map((g) => (
             <TouchableOpacity
               key={g}
-              style={[styles.segmentItem, groupBy === g && styles.segmentActive]}
+              style={[styles.segmentItem, activeGroupBy === g && styles.segmentActive]}
               onPress={() => setGroupBy(g)}
               accessibilityRole="radio"
-              accessibilityState={{ selected: groupBy === g }}
-              accessibilityLabel={`Group by ${g}`}
+              accessibilityState={{ selected: activeGroupBy === g }}
+              accessibilityLabel={g === 'assignee' ? 'Group by who is getting it' : `Group by ${g}`}
             >
-              <Text style={[styles.segmentText, groupBy === g && styles.segmentTextActive]}>
-                {g === 'category' ? 'Aisle' : 'Store'}
+              <Text style={[styles.segmentText, activeGroupBy === g && styles.segmentTextActive]}>
+                {g === 'category' ? 'Aisle' : g === 'store' ? 'Store' : 'Who'}
               </Text>
             </TouchableOpacity>
           ))}
         </View>
+        {claimed && (
+          <TouchableOpacity
+            style={[styles.chip, justMine && styles.chipActive]}
+            onPress={() => setJustMine((v) => !v)}
+            accessibilityRole="switch"
+            accessibilityState={{ checked: justMine }}
+            accessibilityLabel="Show only what I am getting"
+          >
+            <Text style={[styles.chipText, justMine && styles.chipTextActive]}>Just mine</Text>
+          </TouchableOpacity>
+        )}
         <TouchableOpacity
           style={[styles.chip, askPrice && styles.chipActive]}
           onPress={() => setAskPrice((v) => !v)}
@@ -571,8 +623,9 @@ export function ShoppingModeScreen({ route, navigation }: any) {
         renderItem={({ item }) => (
           <ShoppingItemRow
             item={item}
-            showStore={groupBy === 'category' && !activeStore}
+            showStore={activeGroupBy === 'category' && !activeStore}
             location={savedStore ? locationText(locations, item.line.description) : undefined}
+            assigneeName={activeGroupBy === 'assignee' ? null : nameOf(item.line.assigneeId)}
             onPress={() => onTap(item)}
             onMenu={() => setMenuFor(item)}
           />
@@ -606,6 +659,10 @@ export function ShoppingModeScreen({ route, navigation }: any) {
         onEdit={(item) => setEditing(item)}
         onDelete={onDelete}
         onPhoto={photoAccess.canUpdateStatus ? takeItemPhoto : undefined}
+        onClaim={menuFor && photoAccess.canUpdateStatus && mayClaim(menuFor) ? (item) => setAssignee(item, currentUserId!) : undefined}
+        onRelease={
+          menuFor && currentUserId && menuFor.line.assigneeId === currentUserId ? (item) => setAssignee(item, null) : undefined
+        }
       />
       <PriceModal
         item={priceFor?.item ?? null}
@@ -626,7 +683,13 @@ export function ShoppingModeScreen({ route, navigation }: any) {
         onSkip={() => setWhereFor(null)}
         onSave={(input) => void saveWhere(input)}
       />
-      <ShoppingEditModal item={editing} onClose={() => setEditing(null)} onSave={onSaveEdit} />
+      <ShoppingEditModal
+        item={editing}
+        members={photoAccess.canEdit ? members : []}
+        currentUserId={currentUserId}
+        onClose={() => setEditing(null)}
+        onSave={onSaveEdit}
+      />
     </View>
   );
 }

@@ -24,10 +24,12 @@ import type {
 } from '../types/task.js';
 import type { StagingContext } from '../types/staging.js';
 import { canDeleteTask, canEditProject, roleAtLeast, type ProjectRole } from '../types/project.js';
+import { lineAssignees, newlyAssigned } from '../types/task.js';
 import { HttpError } from '../utils/httpError.js';
 import { applyPercentComplete } from '../utils/percentComplete.js';
 import {
   applyMaterialPatch,
+  assigneeChangeNeedsEditor,
   EXECUTOR_MATERIAL_FIELDS,
   lineStatus,
   newMaterialLine,
@@ -92,15 +94,65 @@ async function withTaskSaveLock<T>(taskId: string, fn: () => Promise<T>): Promis
 
 const VERSION_SAVE_MAX_ATTEMPTS = 8;
 
+type AssigneeTree = { materials?: unknown; subtasks?: unknown };
+
+/** Whether a user can see a task: its owner, or a member of one of its projects. */
+async function canSeeTask(
+  userId: string,
+  doc: { userId?: unknown; projectId?: unknown; projectIds?: unknown }
+): Promise<boolean> {
+  if (String(doc.userId ?? '') === userId) return true;
+  const ids = Array.isArray(doc.projectIds) ? doc.projectIds.map(String) : [];
+  if (ids.length === 0 && doc.projectId) ids.push(String(doc.projectId));
+  const service = await projects();
+  for (const projectId of new Set(ids)) {
+    if (await service.getProjectAccess(userId, projectId)) return true;
+  }
+  return false;
+}
+
+/**
+ * Every write of a task's lines (per-item or whole-list, task or subtask) may only assign people
+ * who can see the task. Otherwise an editor could save any user id, and the shopping lists would
+ * then show that person's name to the project.
+ */
+async function assertNewAssigneesVisible(
+  before: ReadonlyMap<string, string>,
+  doc: AssigneeTree & { userId?: unknown; projectId?: unknown; projectIds?: unknown }
+): Promise<void> {
+  for (const assigneeId of newlyAssigned(before, doc)) {
+    if (!(await canSeeTask(assigneeId, doc))) {
+      throw new HttpError(400, 'Assignee must be someone who can see this list');
+    }
+  }
+}
+
+/** A copy into another project keeps only the assignees who can see it there. */
+async function dropInvisibleAssignees(doc: Record<string, unknown>): Promise<void> {
+  const visible = new Map<string, boolean>();
+  const visit = async (node: AssigneeTree) => {
+    for (const line of Array.isArray(node.materials) ? (node.materials as Array<Record<string, unknown>>) : []) {
+      const id = typeof line.assigneeId === 'string' ? line.assigneeId : '';
+      if (!id) continue;
+      if (!visible.has(id)) visible.set(id, await canSeeTask(id, doc));
+      if (!visible.get(id)) delete line.assigneeId;
+    }
+    for (const child of Array.isArray(node.subtasks) ? (node.subtasks as AssigneeTree[]) : []) await visit(child);
+  };
+  await visit(doc);
+}
+
 async function saveTaskWithVersionRetry<T extends TaskDoc>(
   taskId: string,
   task: T,
   applyUpdate: (doc: T) => Promise<Record<string, unknown>> | Record<string, unknown>
 ): Promise<{ task: T; changes: Record<string, unknown> }> {
   let current = task;
+  let assignedBefore = lineAssignees(current);
   let changes = await applyUpdate(current);
 
   for (let attempt = 0; attempt < VERSION_SAVE_MAX_ATTEMPTS; attempt++) {
+    await assertNewAssigneesVisible(assignedBefore, current);
     try {
       await taskDocs().replaceOne({ _id: current._id }, current);
       // A whole-list save may have dropped a material line or a subtask: their photos go too.
@@ -119,6 +171,7 @@ async function saveTaskWithVersionRetry<T extends TaskDoc>(
       const reloaded = await taskDocs().findById(taskId);
       if (!reloaded) throw err;
       current = reloaded as T;
+      assignedBefore = lineAssignees(current);
       changes = await applyUpdate(current);
     }
   }
@@ -447,6 +500,7 @@ export class TaskService {
 
     // The store mints the id and the subdocument ids, so the document only exists
     // once it is created — there is no unsaved-document phase to reason about.
+    await assertNewAssigneesVisible(new Map(), draft);
     const taskDoc = await taskDocs().create(draft);
     if (!staging) {
       await enqueueEmbeddingJob(String(taskDoc._id));
@@ -916,6 +970,8 @@ export class TaskService {
 
       const newSubtask = buildSubtaskTree(input);
       (newSubtask as { _id: string })._id = generateObjectId();
+      // Everything on a new subtree is a new assignment.
+      await assertNewAssigneesVisible(new Map(), { ...task, materials: [], subtasks: [newSubtask] } as AssigneeTree & TaskDoc);
 
       if (subtaskPath.length === 0) {
         task.subtasks.push(newSubtask as unknown as (typeof task.subtasks)[0]);
@@ -1041,6 +1097,7 @@ export class TaskService {
     source: 'user' | 'ai' = 'user',
     options: { notify?: boolean } = {}
   ) {
+    await this.assertAssignable(userId, taskId, input.assigneeId);
     // Phase 7: what the user last gave this item (price, store, category, unit) fills the
     // fields this add left out.
     const { input: remembered, filled } = await itemMemoryService.prefill(userId, {
@@ -1114,6 +1171,7 @@ export class TaskService {
     const provided = Object.entries(patch).filter(([, value]) => value !== undefined).map(([key]) => key);
     if (provided.length === 0) throw new HttpError(400, 'Nothing to update');
     const executorOnly = provided.every((key) => EXECUTOR_MATERIAL_FIELDS.has(key));
+    await this.assertAssignable(userId, taskId, patch.assigneeId);
     let description = '';
     const result = await this.changeMaterials(
       userId,
@@ -1121,9 +1179,15 @@ export class TaskService {
       subtaskPath,
       executorOnly ? 'executor' : 'editor',
       source,
-      (lines) => {
+      (lines, _task, role) => {
         const line = lines.find((candidate) => String(candidate._id) === lineId);
         if (!line) throw new HttpError(404, 'Material line not found');
+        if (
+          !roleAtLeast(role, 'editor') &&
+          assigneeChangeNeedsEditor(line.assigneeId, patch.assigneeId, userId)
+        ) {
+          throw new HttpError(403, 'Only editors can assign items to someone else');
+        }
         applyMaterialPatch(line, patch, userId);
         description = String(line.description ?? '');
         return { action: 'material.updated', lineId, details: { description: line.description, ...patch } };
@@ -1326,6 +1390,21 @@ export class TaskService {
     });
   }
 
+  /**
+   * A shopping line can be assigned to anyone who can see its task: the task's owner or a
+   * member of one of its projects. Yourself always qualifies (you are making the request).
+   */
+  private async assertAssignable(userId: string, taskId: string, assigneeId: string | null | undefined) {
+    if (typeof assigneeId !== 'string' || !assigneeId.trim()) return;
+    const target = assigneeId.trim();
+    if (target === userId) return;
+    // Say nothing about the assignee until we know the caller may see the task at all.
+    const mine = await this.loadAccessibleTaskWithRole(userId, taskId, 'viewer').catch(() => null);
+    if (!mine) return;
+    const visible = await this.loadAccessibleTaskWithRole(target, taskId, 'viewer').catch(() => null);
+    if (!visible) throw new HttpError(400, 'Assignee must be someone who can see this list');
+  }
+
   private materialOwner(task: TaskDoc, subtaskPath: string[]): Record<string, unknown> {
     const owner =
       subtaskPath.length === 0
@@ -1364,7 +1443,8 @@ export class TaskService {
     source: 'user' | 'ai',
     mutate: (
       lines: Array<Record<string, unknown>>,
-      task: TaskDoc
+      task: TaskDoc,
+      role: ProjectRole
     ) => {
       action: string;
       lineId: string;
@@ -1385,7 +1465,7 @@ export class TaskService {
         const lines = Array.isArray(owner.materials)
           ? [...(owner.materials as Array<Record<string, unknown>>)]
           : [];
-        outcome = mutate(lines, task);
+        outcome = mutate(lines, task, loaded.role);
         owner.materials = lines;
         // replaceOne does not stamp updatedAt; the default shopping list is "the list used last"
         // (findDefaultShoppingList), so an item change has to count as a use.
@@ -1588,6 +1668,8 @@ export class TaskService {
       }
 
       finalizeTaskProgress(targetTask);
+      // The attached task's assignees keep their claims only where they can see the new home.
+      await dropInvisibleAssignees(targetTask as unknown as Record<string, unknown>);
       await taskDocs().replaceOne({ _id: targetTask._id }, targetTask);
       await taskDocs().deleteOne({ _id: sourceTaskId });
       await commentDocs().deleteMany({ taskId: sourceTaskId });
@@ -1662,6 +1744,8 @@ export class TaskService {
 
     (task as { projectIds: string[] }).projectIds = [projectId];
     task.projectId = projectId;
+    // Moved lists keep only the assignees who can see them in their new project.
+    await dropInvisibleAssignees(task as unknown as Record<string, unknown>);
     await taskDocs().replaceOne({ _id: task._id }, task);
 
     await logActivity({
@@ -1714,6 +1798,7 @@ export class TaskService {
 
     (task as { projectIds: string[] }).projectIds = remaining;
     task.projectId = remaining[0];
+    await dropInvisibleAssignees(task as unknown as Record<string, unknown>);
     await taskDocs().replaceOne({ _id: task._id }, task);
 
     await logActivity({
@@ -1762,6 +1847,7 @@ export class TaskService {
     draftDoc.status = withPercent.status;
     draftDoc.percentComplete = withPercent.percentComplete;
     draftDoc.subtasks = withPercent.subtasks;
+    await dropInvisibleAssignees(draftDoc);
 
     const doc = await taskDocs().create(draftDoc);
     await enqueueEmbeddingJob(String(doc._id));
@@ -1836,6 +1922,7 @@ export class TaskService {
     draftDoc.status = withPercent.status;
     draftDoc.percentComplete = withPercent.percentComplete;
     draftDoc.subtasks = withPercent.subtasks;
+    await dropInvisibleAssignees(draftDoc);
 
     const doc = await taskDocs().create(draftDoc);
     await enqueueEmbeddingJob(String(doc._id));

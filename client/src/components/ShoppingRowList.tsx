@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { updateMaterialItem } from '../api/client';
+import { useAuth } from '../auth/AuthContext';
 import type { ShoppingRow } from '../types';
 import { formatMoney } from '../utils/costRollup';
-import { formatQuantity, nextRowStatus, sourcesToPatch } from '../utils/shopping';
+import { formatQuantity, nextRowStatus, rowAssigneeText, sourcesToPatch } from '../utils/shopping';
 
 function formatDate(iso: string | null | undefined): string | null {
   if (!iso) return null;
@@ -18,6 +19,8 @@ interface ShoppingRowListProps {
   showStore?: boolean;
   /** Project names by id, to say where a line comes from on the global page. */
   projectNames?: Record<string, { name: string }>;
+  /** Names of the people rows are assigned to (the shopping responses' `people`). */
+  people?: Record<string, string>;
   onOpenTask?: (taskId: string, path: string[], projectId: string | null) => void;
   /** Called after a tick so the parent can reload the aggregated list. */
   onChanged: () => void;
@@ -32,9 +35,12 @@ export function ShoppingRowList({
   showNeededBy = false,
   showStore = false,
   projectNames,
+  people,
   onOpenTask,
   onChanged,
 }: ShoppingRowListProps) {
+  const { user } = useAuth();
+  const currentUserId = user?.id;
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -91,6 +97,7 @@ export function ShoppingRowList({
                     </span>
                     <span className="shopping-item-meta">
                       {[
+                        rowAssigneeText(row, people, currentUserId),
                         neededBy ? `needed by ${neededBy}` : null,
                         showStore && row.store ? row.store : null,
                         taskIds.size > 1
@@ -141,6 +148,9 @@ export function ShoppingRowList({
                           {' '}
                           · {formatQuantity(source.quantity, source.unit) || '1'}
                           {source.status !== 'needed' ? ` · ${source.status.replace('_', ' ')}` : ''}
+                          {source.assigneeId
+                            ? ` · ${source.assigneeId === currentUserId ? 'you' : people?.[source.assigneeId] ?? 'someone'} getting it`
+                            : ''}
                           {formatDate(source.dueDate) ? ` · due ${formatDate(source.dueDate)}` : ''}
                         </span>
                       </li>

@@ -24,6 +24,7 @@ import { roleAtLeast, type ProjectRole } from '@qtask/server/types/project';
 import { canManageStores, canUseStores, itemKeyOf, STORE_TEXT_LIMITS, STORE_TRIP_HISTORY, storeNameKey } from '@qtask/server/types/store';
 import {
   applyMaterialPatch,
+  assigneeChangeNeedsEditor,
   EXECUTOR_MATERIAL_FIELDS,
   lineStatus,
   newMaterialLine,
@@ -95,14 +96,16 @@ async function changeLines(
   taskId: string,
   path: Path,
   minRole: ProjectRole,
-  mutate: (lines: Line[], task: Doc) => { action: string; lineId: string; details: Record<string, unknown> },
+  mutate: (lines: Line[], task: Doc, role: ProjectRole) => { action: string; lineId: string; details: Record<string, unknown> },
+  before?: (task: Doc) => Promise<void>,
 ): Promise<MaterialChangeResult> {
   return guard(() =>
     withLock(`task:${taskId}`, async () => {
       const store = await ready();
-      const { task } = await loadTask(taskId, minRole);
+      const { task, role } = await loadTask(taskId, minRole);
+      await before?.(task);
       const lines = linesOf(task, path).map((line) => ({ ...line }));
-      const outcome = mutate(lines, task);
+      const outcome = mutate(lines, task, role);
       const { $set } = withLines(task, path, lines);
       const updated = await store.collection('tasks').findByIdAndUpdate(taskId, { $set }, { returnDocument: 'after' });
       if (!updated) throw new LocalApiError('Task not found', 404);
@@ -131,10 +134,25 @@ export async function addMaterial(taskId: string, input: MaterialLineCreate, pat
     const line = newMaterialLine(filled as never, me()) as unknown as Line;
     lines.push(line);
     return { action: 'material.added', lineId: String(line._id), details: { description: line.description } };
-  });
+  }, (task) => assertAssignable(task, (input as { assigneeId?: string | null }).assigneeId));
   // Only what the user said is remembered; prefilled values already are.
   await remember({ description: input.description, unit: input.unit, unitPrice: input.unitPrice, store: input.store, category: input.category });
   return done(result);
+}
+
+/**
+ * The server's candidate rule, from what this device knows: someone other than yourself must be
+ * the owner or a member of one of the task's projects here. Unknown projects count as nobody.
+ */
+async function assertAssignable(task: Doc, assigneeId: string | null | undefined): Promise<void> {
+  const target = typeof assigneeId === 'string' ? assigneeId.trim() : '';
+  if (!target || target === me()) return;
+  const store = await ready();
+  for (const pid of taskProjectIds(task)) {
+    const project = await store.collection('projects').findById(pid);
+    if (project && roleIn(project, target)) return;
+  }
+  throw new LocalApiError('Assignee must be someone who can see this list', 400);
 }
 
 export async function patchMaterial(taskId: string, lineId: string, patch: MaterialLinePatch, path?: Path): Promise<MaterialChangeResult> {
@@ -142,13 +160,17 @@ export async function patchMaterial(taskId: string, lineId: string, patch: Mater
   if (!provided.length) throw new LocalApiError('Nothing to update', 400);
   const executorOnly = provided.every((k) => EXECUTOR_MATERIAL_FIELDS.has(k));
   let description = '';
-  const result = await changeLines(taskId, path, executorOnly ? 'executor' : 'editor', (lines) => {
+  const result = await changeLines(taskId, path, executorOnly ? 'executor' : 'editor', (lines, _task, role) => {
     const line = lines.find((l) => String(l._id) === lineId);
     if (!line) throw new LocalApiError('Material line not found', 404);
+    // The server's claim rule: executors claim for themselves or let go of their own claim.
+    if (!roleAtLeast(role, 'editor') && assigneeChangeNeedsEditor(line.assigneeId, patch.assigneeId, me())) {
+      throw new LocalApiError('Only editors can assign items to someone else', 403);
+    }
     applyMaterialPatch(line, patch as never, me());
     description = String(line.description ?? '');
     return { action: 'material.updated', lineId, details: { description, ...patch } };
-  });
+  }, (task) => assertAssignable(task, patch.assigneeId));
   const paid = patch.actualUnitPrice ?? undefined;
   await remember({
     description,

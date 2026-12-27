@@ -174,6 +174,7 @@ interface CompactLine {
   estimate?: number;
   actual?: number;
   note?: string;
+  assigneeId?: string;
   subtaskPath?: string[];
   /** Where it is at the store asked about: "Aisle 24 · Roofing · bay B4". */
   location?: string;
@@ -194,6 +195,7 @@ function compactLine(line: Record<string, unknown>, subtaskPath: string[], showS
   const actual = Number(line.actualUnitPrice);
   if (line.actualUnitPrice != null && Number.isFinite(actual)) compact.actual = actual;
   if (typeof line.note === 'string' && line.note) compact.note = line.note;
+  if (typeof line.assigneeId === 'string' && line.assigneeId) compact.assigneeId = line.assigneeId;
   if (subtaskPath.length > 0) compact.subtaskPath = subtaskPath;
   return compact;
 }
@@ -348,7 +350,7 @@ export const shoppingToolDefinitions: ToolDefinition[] = [
   {
     name: 'update_shopping_item',
     description:
-      'Change one shopping item: check it off (status "purchased"), mark it on hand or skipped, record the actual price, or edit quantity, unit, category, store or note. Use lineId from get_shopping_list.',
+      'Change one shopping item: check it off (status "purchased"), mark it on hand or skipped, record the actual price, edit quantity, unit, category, store or note, or say who is picking it up (assigneeId: a user who can see the list; null clears it). Use lineId from get_shopping_list.',
     parameters: {
       type: 'object',
       properties: {
@@ -364,6 +366,7 @@ export const shoppingToolDefinitions: ToolDefinition[] = [
         category: { type: 'string', nullable: true },
         store: { type: 'string', nullable: true },
         note: { type: 'string', nullable: true },
+        assigneeId: { type: 'string', nullable: true, description: 'User id of who is picking it up; null clears it' },
       },
       required: ['taskId', 'lineId'],
     },
@@ -380,6 +383,7 @@ export const shoppingToolDefinitions: ToolDefinition[] = [
       category: z.string().trim().max(MATERIAL_TEXT_LIMITS.category).nullable().optional(),
       store: z.string().trim().max(MATERIAL_TEXT_LIMITS.store).nullable().optional(),
       note: z.string().trim().max(MATERIAL_TEXT_LIMITS.note).nullable().optional(),
+      assigneeId: objectIdSchema.nullable().optional(),
     },
     async execute(userId, input) {
       const { taskId, lineId, subtaskPath, ...patch } = input as Record<string, unknown> & {

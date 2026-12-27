@@ -41,6 +41,8 @@ export interface MaterialLineShoppingFields {
   purchasedBy?: string;
   /** Who added the line through the per-item endpoint (shared lists show it). */
   addedBy?: string;
+  /** Who is picking it up (intent, set up front); `purchasedBy` is who actually did. */
+  assigneeId?: string;
   note?: string;
   url?: string;
 }
@@ -71,6 +73,7 @@ export interface MaterialLineInput {
   purchasedAt?: Date | string | null;
   purchasedBy?: string | null;
   addedBy?: string | null;
+  assigneeId?: string | null;
   note?: string | null;
   url?: string | null;
 }
@@ -306,4 +309,52 @@ export interface EmbeddingJob {
   lastError?: string;
   createdAt: Date;
   updatedAt: Date;
+}
+
+/**
+ * Whether changing a line's assignee is an editor action. Claiming an unclaimed line for
+ * yourself ("I'll get it") and letting go of your own claim are working the list, like checking
+ * it off, so an executor may do them. Handing a line to someone else, or taking it from them,
+ * divides the work and is an editor's call.
+ */
+export function assigneeChangeNeedsEditor(
+  current: unknown,
+  next: string | null | undefined,
+  userId: string
+): boolean {
+  if (next === undefined) return false;
+  const holder = typeof current === 'string' && current ? current : undefined;
+  const target = typeof next === 'string' && next.trim() ? next.trim() : undefined;
+  if (target === holder) return false;
+  if (holder !== undefined && holder !== userId) return true;
+  return target !== undefined && target !== userId;
+}
+
+type AssigneeTree = { materials?: unknown; subtasks?: unknown };
+
+/**
+ * lineId → assignee for every shopping line in a task tree (its own lines and its subtasks').
+ * Works on stored documents and on the sync wire's encoded values alike (ids are strings there).
+ */
+export function lineAssignees(node: AssigneeTree, out = new Map<string, string>()): Map<string, string> {
+  for (const line of Array.isArray(node.materials) ? (node.materials as Array<Record<string, unknown>>) : []) {
+    if (line && typeof line.assigneeId === 'string' && line.assigneeId) out.set(String(line._id), line.assigneeId);
+  }
+  for (const child of Array.isArray(node.subtasks) ? (node.subtasks as AssigneeTree[]) : []) {
+    if (child && typeof child === 'object') lineAssignees(child, out);
+  }
+  return out;
+}
+
+/**
+ * Assignees a tree gives its lines that they did not have before: who was just asked to pick
+ * something up. A line keeping its assignee is not re-checked, so a list still saves after
+ * that person has left the project.
+ */
+export function newlyAssigned(before: ReadonlyMap<string, string>, after: AssigneeTree): Set<string> {
+  const ids = new Set<string>();
+  for (const [lineId, assigneeId] of lineAssignees(after)) {
+    if (before.get(lineId) !== assigneeId) ids.add(assigneeId);
+  }
+  return ids;
 }

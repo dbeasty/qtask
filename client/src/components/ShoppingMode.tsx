@@ -16,6 +16,7 @@ import {
 } from '../api/client';
 import type {
   Attachment,
+  AssigneeFilter,
   CadenceSuggestion,
   ItemStatus,
   MaterialLine,
@@ -29,6 +30,7 @@ import type {
   Task,
 } from '../types';
 import {
+  anyAssigned,
   formatLocation,
   groupForStore,
   indexLocations,
@@ -45,6 +47,7 @@ import {
   groupShoppingLines,
   listStores,
   memberName,
+  projectMembers,
   type ShoppingGroupBy,
 } from '../utils/shopping';
 import { findSubtaskByPath } from '../utils/taskTree';
@@ -72,6 +75,7 @@ function writeLocal(key: string, value: string | null) {
     // Private mode / storage blocked: preferences just are not remembered.
   }
 }
+const WHO_KEY = 'qtask.shopping.who';
 const LONG_PRESS_MS = 500;
 
 const STATUS_LABELS: Record<ItemStatus, string> = {
@@ -83,7 +87,12 @@ const STATUS_LABELS: Record<ItemStatus, string> = {
 
 function readGroupBy(): ShoppingGroupBy {
   const stored = typeof localStorage !== 'undefined' ? localStorage.getItem(GROUP_BY_KEY) : null;
-  return stored === 'store' || stored === 'none' ? stored : 'category';
+  return stored === 'store' || stored === 'none' || stored === 'assignee' ? stored : 'category';
+}
+
+function readWho(): AssigneeFilter {
+  const stored = readLocal(WHO_KEY);
+  return stored === 'mine' || stored === 'mine_unclaimed' ? stored : 'all';
 }
 
 function parsePrice(raw: string): number | null {
@@ -100,6 +109,8 @@ interface EditDraft {
   category: string;
   store: string;
   note: string;
+  /** '' = anyone. */
+  assigneeId: string;
 }
 
 function draftFor(line: MaterialLine): EditDraft {
@@ -112,6 +123,7 @@ function draftFor(line: MaterialLine): EditDraft {
     category: line.category ?? '',
     store: line.store ?? '',
     note: line.note ?? '',
+    assigneeId: line.assigneeId ?? '',
   };
 }
 
@@ -160,6 +172,7 @@ export function ShoppingMode({
   const [walkOpen, setWalkOpen] = useState(false);
   const [newStore, setNewStore] = useState<string | null>(null);
   const [extrasBusy, setExtrasBusy] = useState(false);
+  const [who, setWho] = useState<AssigneeFilter>(readWho);
   const [askPrice, setAskPrice] = useState(() => localStorage.getItem(ASK_PRICE_KEY) === 'true');
   const [overrides, setOverrides] = useState<Record<string, { seq: number; patch: Partial<MaterialLine> }>>({});
   const [pricePrompt, setPricePrompt] = useState<{ lineId: string; value: string } | null>(null);
@@ -185,6 +198,9 @@ export function ShoppingMode({
   useEffect(() => {
     localStorage.setItem(ASK_PRICE_KEY, String(askPrice));
   }, [askPrice]);
+  useEffect(() => {
+    writeLocal(WHO_KEY, who);
+  }, [who]);
   useEffect(() => {
     writeLocal(ASK_WHERE_KEY, String(askWhere));
   }, [askWhere]);
@@ -245,12 +261,24 @@ export function ShoppingMode({
     }
     return names.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
   }, [lines, context]);
+  // Anyone who can see the list can be asked to pick something up; alone, there is no one to ask.
+  const members = useMemo(() => projectMembers(project), [project]);
+  const canAssign = members.length > 1;
+  const claimed = canAssign && anyAssigned(lines);
+  // The "who" filter only bites once someone has claimed something, so a stale "mine" never hides a list.
+  const effectiveWho: AssigneeFilter = claimed ? who : 'all';
+  const effectiveGroupBy: ShoppingGroupBy = groupBy === 'assignee' && !canAssign ? 'category' : groupBy;
   const { groups: plainGroups, inCart } = useMemo(
-    () => groupShoppingLines(lines, groupBy, storeFilter || null),
-    [lines, groupBy, storeFilter]
+    () =>
+      groupShoppingLines(lines, effectiveGroupBy, storeFilter || null, {
+        who: effectiveWho,
+        currentUserId,
+        nameOf: (userId) => memberName(userId, project, currentUserId),
+      }),
+    [lines, effectiveGroupBy, storeFilter, effectiveWho, currentUserId, project]
   );
   // At a known store, by category: walk the store's order, unknown spots last in "Find".
-  const walking = Boolean(activeStore) && groupBy === 'category';
+  const walking = Boolean(activeStore) && effectiveGroupBy === 'category';
   const groups = useMemo(() => {
     if (!walking || !activeStore) return plainGroups.map((group) => ({ ...group, find: false }));
     const needed = plainGroups.flatMap((group) => group.lines);
@@ -469,6 +497,11 @@ export function ShoppingMode({
     }
   };
 
+  const setAssignee = (line: MaterialLine, assigneeId: string | null) => {
+    setMenuLineId(null);
+    void changeLine(line, { assigneeId }, { assigneeId: assigneeId ?? undefined });
+  };
+
   const handleCheck = (line: MaterialLine) => {
     if (longPressFiredRef.current) {
       longPressFiredRef.current = false;
@@ -567,6 +600,8 @@ export function ShoppingMode({
       store: textOrNull(editing.store),
       note: textOrNull(editing.note),
     };
+    // Only when it changed: re-sending an assignee who has since left the list would be refused.
+    if (editing.assigneeId !== (line.assigneeId ?? '')) patch.assigneeId = editing.assigneeId || null;
     setEditing(null);
     await changeLine(line, patch, {
       description,
@@ -576,6 +611,7 @@ export function ShoppingMode({
       category: patch.category ?? undefined,
       store: patch.store ?? undefined,
       note: patch.note ?? undefined,
+      ...(patch.assigneeId !== undefined ? { assigneeId: patch.assigneeId ?? undefined } : {}),
     });
   };
 
@@ -639,10 +675,14 @@ export function ShoppingMode({
 
   const renderMeta = (line: MaterialLine) => {
     const parts: string[] = [];
-    if (line.note) parts.push(line.note);
-    if (groupBy !== 'store' && line.store && !storeFilter) parts.push(line.store);
-    if (groupBy !== 'category' && line.category) parts.push(line.category);
     const status = itemStatus(line);
+    if (status === 'needed' && line.assigneeId && effectiveGroupBy !== 'assignee') {
+      const assignee = memberName(line.assigneeId, project, currentUserId) ?? 'someone';
+      parts.push(assignee === 'you' ? "you're getting it" : `${assignee} is getting it`);
+    }
+    if (line.note) parts.push(line.note);
+    if (effectiveGroupBy !== 'store' && line.store && !storeFilter) parts.push(line.store);
+    if (effectiveGroupBy !== 'category' && line.category) parts.push(line.category);
     if (status === 'purchased') {
       const buyer = memberName(line.purchasedBy, project, currentUserId);
       if (buyer) parts.push(`bought by ${buyer}`);
@@ -809,6 +849,17 @@ export function ShoppingMode({
                 Skip this trip
               </button>
             )}
+            {canAssign && canCheck && status === 'needed' && currentUserId && line.assigneeId !== currentUserId &&
+              (canEdit || !line.assigneeId) && (
+                <button type="button" role="menuitem" onClick={() => setAssignee(line, currentUserId)}>
+                  I'll get it
+                </button>
+              )}
+            {canCheck && currentUserId && line.assigneeId === currentUserId && (
+              <button type="button" role="menuitem" onClick={() => setAssignee(line, null)}>
+                Not getting it
+              </button>
+            )}
             {canEdit && (
               <button
                 type="button"
@@ -859,6 +910,25 @@ export function ShoppingMode({
               <span>Store</span>
               <input value={editing.store} list="shopping-store-options" onChange={(event) => setEditing({ ...editing, store: event.target.value })} />
             </label>
+            {canAssign && (
+              <label>
+                <span>Who is getting it</span>
+                <select
+                  value={editing.assigneeId}
+                  onChange={(event) => setEditing({ ...editing, assigneeId: event.target.value })}
+                >
+                  <option value="">Anyone</option>
+                  {members.map((member) => (
+                    <option key={member.userId} value={member.userId}>
+                      {member.userId === currentUserId ? `Me (${member.name})` : member.name}
+                    </option>
+                  ))}
+                  {editing.assigneeId && !members.some((member) => member.userId === editing.assigneeId) && (
+                    <option value={editing.assigneeId}>Someone no longer on the list</option>
+                  )}
+                </select>
+              </label>
+            )}
             <label className="shopping-edit-wide">
               <span>Note</span>
               <input value={editing.note} onChange={(event) => setEditing({ ...editing, note: event.target.value })} />
@@ -893,12 +963,23 @@ export function ShoppingMode({
       <div className="shopping-mode-controls">
         <label>
           <span>Group</span>
-          <select value={groupBy} onChange={(event) => setGroupBy(event.target.value as ShoppingGroupBy)}>
+          <select value={effectiveGroupBy} onChange={(event) => setGroupBy(event.target.value as ShoppingGroupBy)}>
             <option value="category">By category</option>
             <option value="store">By store</option>
+            {canAssign && <option value="assignee">By who is getting it</option>}
             <option value="none">List order</option>
           </select>
         </label>
+        {claimed && (
+          <label>
+            <span>Who</span>
+            <select value={who} onChange={(event) => setWho(event.target.value as AssigneeFilter)}>
+              <option value="all">Everyone's</option>
+              <option value="mine">Just mine</option>
+              <option value="mine_unclaimed">Mine + unclaimed</option>
+            </select>
+          </label>
+        )}
         {(stores.length > 0 || canUseStores) && (
           <label>
             <span>Store</span>
@@ -958,7 +1039,7 @@ export function ShoppingMode({
               I’m here now
             </button>
           )}
-          {context?.canManageStores && groupBy === 'category' && (
+          {context?.canManageStores && effectiveGroupBy === 'category' && (
             <button
               type="button"
               className="secondary-button"

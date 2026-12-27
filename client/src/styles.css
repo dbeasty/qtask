@@ -4874,7 +4874,8 @@ button.expense-tree-meta:hover {
 
 .shopping-item-inline input,
 .shopping-finish-form input,
-.shopping-item-edit input {
+.shopping-item-edit input,
+.shopping-item-edit select {
   padding: 0.45rem 0.55rem;
   border: 1px solid var(--color-border-strong);
   border-radius: 6px;

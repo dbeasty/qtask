@@ -14,6 +14,8 @@ import {
   type MaterialLinePatch,
 } from '../types/task.js';
 
+export { assigneeChangeNeedsEditor } from '../types/task.js';
+
 export const MATERIAL_TEXT_LIMITS = {
   description: 500,
   unit: 32,
@@ -37,6 +39,7 @@ export interface StoredMaterialLine {
   purchasedAt?: Date;
   purchasedBy?: string;
   addedBy?: string;
+  assigneeId?: string;
   note?: string;
   url?: string;
 }
@@ -50,6 +53,7 @@ const OPTIONAL_FIELDS = [
   'purchasedAt',
   'purchasedBy',
   'addedBy',
+  'assigneeId',
   'note',
   'url',
 ] as const;
@@ -111,6 +115,7 @@ function normalizeOptional(field: OptionalField, value: unknown): unknown {
       return toDate(value);
     case 'purchasedBy':
     case 'addedBy':
+    case 'assigneeId':
       return text(value, 64);
   }
 }
@@ -219,8 +224,16 @@ export function newMaterialLine(input: MaterialLineInput, userId: string, now: D
   return line;
 }
 
-/** Fields an executor (who may only work the list, not change it) is allowed to patch. */
-export const EXECUTOR_MATERIAL_FIELDS: ReadonlySet<string> = new Set(['status', 'actualUnitPrice', 'purchasedAt']);
+/**
+ * Fields an executor (who may only work the list, not change it) is allowed to patch.
+ * `assigneeId` is here only for claiming: see `assigneeChangeNeedsEditor`.
+ */
+export const EXECUTOR_MATERIAL_FIELDS: ReadonlySet<string> = new Set([
+  'status',
+  'actualUnitPrice',
+  'purchasedAt',
+  'assigneeId',
+]);
 
 export function lineStatus(line: { status?: unknown }): ItemStatus {
   return isItemStatus(line.status) ? line.status : 'needed';
