@@ -86,6 +86,10 @@ export async function installHubSync(store: DataStore, env: NodeJS.ProcessEnv = 
         // Nobody gains access; failing the push would not help, its documents are stored.
         log.error('could not share projects from a device with the household', { error: (error as Error).message });
       }
+      // A device that removed shopping items (Finish trip, remove) knows nothing of their
+      // comments; the server keeps them in the trip history or deletes them.
+      const { settleLineCommentsAfterSync } = await import('../services/commentCascade.js');
+      await settleLineCommentsAfterSync(touched);
       await queueEmbeddings(touched);
     },
   });

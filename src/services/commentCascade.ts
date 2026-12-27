@@ -7,7 +7,7 @@
  */
 
 import { collection } from '../data/index.js';
-import type { CommentDoc, UserDoc } from '../data/documents.js';
+import type { ActivityDoc, CommentDoc, TaskDoc, UserDoc } from '../data/documents.js';
 import { createLogger } from '../utils/logger.js';
 
 const logger = createLogger('comments');
@@ -126,5 +126,74 @@ export async function reconcileLineCommentsSafely(task: TreeNode & { _id: unknow
     await reconcileLineComments(task);
   } catch (error) {
     logger.warn('Could not reconcile item comments', { taskId: String(task._id), error: (error as Error).message });
+  }
+}
+
+type TripEntry = { lineId?: unknown; comments?: TripComment[] };
+
+/** Adds comments to a trip entry, skipping any it already has (re-running is harmless). */
+function addToEntry(entry: TripEntry, comments: TripComment[]): boolean {
+  const have = entry.comments ?? [];
+  const key = (c: TripComment) => `${c.userId}|${c.createdAt}|${c.body}`;
+  const seen = new Set(have.map(key));
+  const added = comments.filter((c) => !seen.has(key(c)));
+  if (added.length === 0) return false;
+  entry.comments = [...have, ...added]
+    .sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0))
+    .slice(-TRIP_COMMENTS_PER_LINE);
+  return true;
+}
+
+/**
+ * Line comments after a device push (the hub's afterApply). A device removes lines itself: an
+ * editor finishes a trip on the phone (it writes its own `shopping_trip` activity) or removes an
+ * item, and neither path knows about comments, which only the server writes. So for each task
+ * the push touched (or whose trip it brought), comments of lines that are gone are copied into
+ * the newest trip entry that lists the line, then deleted, the same as the REST Finish trip; a
+ * line no trip lists was removed, and its comments just go. The deletes replicate back to the
+ * devices. Needs no hub rule: these are the server's own writes, not a peer's.
+ *
+ * A trip that arrives in a later push than the task that dropped its lines finds the comments
+ * already gone; devices write both together, so they normally travel in one push.
+ */
+export async function settleLineCommentsAfterSync(touched: ReadonlyArray<{ coll: string; id: string }>): Promise<void> {
+  const taskIds = new Set(touched.filter((doc) => doc.coll === 'tasks').map((doc) => doc.id));
+  const activityIds = touched.filter((doc) => doc.coll === 'activities').map((doc) => doc.id);
+  if (activityIds.length > 0) {
+    const arrived = await collection<ActivityDoc>('activities').find({ _id: { $in: activityIds }, action: 'shopping_trip' });
+    for (const activity of arrived) taskIds.add(String(activity.taskId));
+  }
+
+  for (const taskId of taskIds) {
+    try {
+      const comments = await commentDocs().find({ taskId, materialLineId: { $exists: true } });
+      if (comments.length === 0) continue;
+      const task = await collection<TaskDoc>('tasks').findById(taskId);
+      if (!task) continue;
+      const paths = linePaths(task as unknown as TreeNode);
+      const gone = [...new Set(comments.map((c) => String(c.materialLineId)).filter((id) => !paths.has(id)))];
+
+      if (gone.length > 0) {
+        const archived = await archiveLineComments(taskId, gone);
+        const trips = (await collection<ActivityDoc>('activities').find({ taskId, action: 'shopping_trip' }, { sort: { createdAt: -1 } }));
+        for (const trip of trips) {
+          const details = (trip.details ?? {}) as { items?: TripEntry[]; skipped?: TripEntry[] };
+          let changed = false;
+          for (const entry of [...(details.items ?? []), ...(details.skipped ?? [])]) {
+            const lineId = String(entry.lineId ?? '');
+            const list = archived.get(lineId);
+            if (!list) continue;
+            changed = addToEntry(entry, list) || changed;
+            archived.delete(lineId); // the newest trip that lists the line takes it
+          }
+          if (changed) await collection<ActivityDoc>('activities').updateOne({ _id: trip._id }, { $set: { details } });
+          if (archived.size === 0) break;
+        }
+      }
+      // Deletes the gone lines' comments and follows lines that moved between subtasks.
+      await reconcileLineComments(task as unknown as TreeNode & { _id: unknown });
+    } catch (error) {
+      logger.warn('Could not settle item comments after sync', { taskId, error: (error as Error).message });
+    }
   }
 }
