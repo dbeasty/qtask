@@ -9,6 +9,7 @@
 import { collection } from '../data/index.js';
 import type { ActivityDoc, CommentDoc, TaskDoc, UserDoc } from '../data/documents.js';
 import { createLogger } from '../utils/logger.js';
+import type { TripComment } from '../utils/materialLine.js';
 
 const logger = createLogger('comments');
 
@@ -21,13 +22,7 @@ function commentDocs() {
   return collection<CommentDoc>('comments');
 }
 
-/** A comment as the `shopping_trip` activity keeps it, after the comment itself is gone. */
-export interface TripComment {
-  userId: string;
-  author: string;
-  body: string;
-  createdAt: string;
-}
+export type { TripComment };
 
 /**
  * The comments on these lines, oldest first, in the form the trip history keeps them. Read only:

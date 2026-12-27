@@ -5,7 +5,6 @@
  */
 
 import { Types } from 'mongoose';
-import type { TripComment } from '../services/commentCascade.js';
 import { HttpError } from './httpError.js';
 import {
   ITEM_STATUSES,
@@ -319,6 +318,18 @@ export function serializeMaterialLine(line: Record<string, unknown>): Record<str
 export function normalizeItemKey(description: string, unit?: string | null): string {
   const base = description.trim().toLowerCase().replace(/\s+/g, ' ');
   return unit && unit.trim() ? `${base}|${unit.trim().toLowerCase()}` : base;
+}
+
+/**
+ * A comment on an item as the trip history keeps it, after the comment itself is gone
+ * (docs/Shopping_Plan.md §9; written by services/commentCascade.ts). Defined here, not there:
+ * this module is compiled into the mobile app, and services/ would pull in the data layer.
+ */
+export interface TripComment {
+  userId: string;
+  author: string;
+  body: string;
+  createdAt: string;
 }
 
 export interface ShoppingTripItem {
