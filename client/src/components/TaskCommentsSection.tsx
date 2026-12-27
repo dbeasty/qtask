@@ -16,6 +16,13 @@ interface TaskCommentsSectionProps {
   canComment: boolean;
   canModerate: boolean;
   refreshKey?: number;
+  /** Comments on one shopping item (material line) of the node at subtaskPath. */
+  materialLineId?: string;
+  /** Start expanded (an item thread opened from shopping mode). */
+  defaultOpen?: boolean;
+  title?: string;
+  /** Called with the number of comments after each load, so a caller can show a count. */
+  onCountChange?: (count: number) => void;
 }
 
 type CommentNode = Comment & { replies: CommentNode[] };
@@ -187,8 +194,14 @@ export function TaskCommentsSection({
   canComment,
   canModerate,
   refreshKey = 0,
+  materialLineId,
+  defaultOpen = false,
+  title = 'Comments',
+  onCountChange,
 }: TaskCommentsSectionProps) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
+  const onCountChangeRef = useRef(onCountChange);
+  onCountChangeRef.current = onCountChange;
   const [comments, setComments] = useState<Comment[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -209,9 +222,14 @@ export function TaskCommentsSection({
     setLoading(true);
     setError(null);
     try {
-      const { comments: nextComments } = await getTaskComments(taskId, scopedPath);
+      const { comments: nextComments } = await getTaskComments(
+        taskId,
+        scopedPath,
+        materialLineId ? { materialLineId } : undefined
+      );
       if (requestId !== requestIdRef.current) return;
       setComments(nextComments);
+      onCountChangeRef.current?.(nextComments.length);
       hasFetchedRef.current = true;
     } catch (err) {
       if (requestId !== requestIdRef.current) return;
@@ -221,7 +239,7 @@ export function TaskCommentsSection({
         setLoading(false);
       }
     }
-  }, [taskId, scopedPath.join(',')]);
+  }, [taskId, scopedPath.join(','), materialLineId]);
 
   useEffect(() => {
     requestIdRef.current += 1;
@@ -234,7 +252,7 @@ export function TaskCommentsSection({
     setEditDraft('');
     setNotifyByEmail(false);
     hasFetchedRef.current = false;
-  }, [taskId, scopedPath.join(','), refreshKey]);
+  }, [taskId, scopedPath.join(','), materialLineId, refreshKey]);
 
   useEffect(() => {
     if (!open) return;
@@ -253,6 +271,7 @@ export function TaskCommentsSection({
       await createTaskComment(taskId, {
         body,
         subtaskPath: scopedPath.length > 0 ? scopedPath : undefined,
+        ...(materialLineId ? { materialLineId } : {}),
         parentId,
         notifyByEmail,
       });
@@ -312,7 +331,7 @@ export function TaskCommentsSection({
         <span className={`project-toolbar-chevron${open ? ' expanded' : ''}`} aria-hidden="true">
           ›
         </span>
-        Comments
+        {title}
       </summary>
       <div className="task-form-tracking-body">
         {canComment ? (

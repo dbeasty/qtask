@@ -320,6 +320,18 @@ export function normalizeItemKey(description: string, unit?: string | null): str
   return unit && unit.trim() ? `${base}|${unit.trim().toLowerCase()}` : base;
 }
 
+/**
+ * A comment on an item as the trip history keeps it, after the comment itself is gone
+ * (docs/Shopping_Plan.md §9; written by services/commentCascade.ts). Defined here, not there:
+ * this module is compiled into the mobile app, and services/ would pull in the data layer.
+ */
+export interface TripComment {
+  userId: string;
+  author: string;
+  body: string;
+  createdAt: string;
+}
+
 export interface ShoppingTripItem {
   lineId: string;
   description: string;
@@ -333,6 +345,8 @@ export interface ShoppingTripItem {
   store?: string;
   purchasedAt?: string;
   purchasedBy?: string;
+  /** The item's comments, copied here when the trip removed the item (docs/Shopping_Plan.md §9). */
+  comments?: TripComment[];
 }
 
 export interface ShoppingTripSummary {
@@ -343,7 +357,7 @@ export interface ShoppingTripSummary {
   /** The same lines at the estimate. */
   estimate: number;
   items: ShoppingTripItem[];
-  skipped: Array<{ lineId: string; description: string }>;
+  skipped: Array<{ lineId: string; description: string; comments?: TripComment[] }>;
   /** Bought line ids in the order they were checked off (by purchasedAt). */
   checkOffOrder: string[];
   /** Everyone who checked something off on this trip. */

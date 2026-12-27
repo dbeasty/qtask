@@ -28,9 +28,13 @@ function notificationLabel(notification: AppNotification): string {
     case 'project_share_declined':
       return `${notification.payload.inviteeDisplayName || notification.payload.inviteeEmail || 'Someone'} declined ${name}`;
     case 'task_comment':
-      return `${author} commented on "${taskTitle}"`;
+      return notification.payload.itemDescription
+        ? `${author} commented on ${notification.payload.itemDescription} in "${taskTitle}"`
+        : `${author} commented on "${taskTitle}"`;
     case 'task_comment_reply':
-      return `${author} replied on "${taskTitle}"`;
+      return notification.payload.itemDescription
+        ? `${author} replied on ${notification.payload.itemDescription} in "${taskTitle}"`
+        : `${author} replied on "${taskTitle}"`;
     case 'shopping_items_added': {
       const count = notification.payload.itemCount ?? notification.payload.items?.length ?? 1;
       return `${author} added ${count === 1 ? 'an item' : `${count} items`} to ${taskTitle}`;
