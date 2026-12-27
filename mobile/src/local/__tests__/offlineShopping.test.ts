@@ -135,6 +135,34 @@ describe('shopping on the phone, with no account and no network', () => {
     await expect(client.addMaterial(task._id, { description: 'x' }, ['d'.repeat(24)])).rejects.toMatchObject({ status: 404 });
   });
 
+  it('answers who is getting it the way the server does', async () => {
+    const CAROL = 'e'.repeat(24);
+    const DAN = 'f'.repeat(24);
+    const project = await localApi.createProject({ name: 'House' } as never);
+    const projects = offline.tracked.collection('projects');
+    await projects.updateOne({ _id: project._id }, { $set: { collaborators: [{ userId: DAN, role: 'viewer' }] } });
+    const list = await client.createTask({ title: 'Weekly', kind: 'shopping', projectId: project._id } as never);
+    const milk = (await client.addMaterial(list._id, { description: 'Milk' })).lineId;
+    const eggs = (await client.addMaterial(list._id, { description: 'Eggs' })).lineId;
+
+    // As an editor: anyone who can see the list, nobody else.
+    await client.patchMaterial(list._id, eggs, { assigneeId: DAN });
+    await expect(client.patchMaterial(list._id, milk, { assigneeId: CAROL })).rejects.toMatchObject({ status: 400 });
+
+    // As an executor: claim for yourself and let go of your own claim, nothing else.
+    await projects.updateOne(
+      { _id: project._id },
+      { $set: { userId: CAROL, collaborators: [{ userId: offline.ownerId, role: 'executor' }, { userId: DAN, role: 'viewer' }] } },
+    );
+    await expect(client.patchMaterial(list._id, milk, { assigneeId: DAN })).rejects.toMatchObject({ status: 403 });
+    await expect(client.patchMaterial(list._id, eggs, { assigneeId: null })).rejects.toMatchObject({ status: 403 });
+    await expect(client.patchMaterial(list._id, eggs, { assigneeId: offline.ownerId })).rejects.toMatchObject({ status: 403 });
+    const mine = await client.patchMaterial(list._id, milk, { assigneeId: offline.ownerId });
+    expect(mine.task.materials!.find((l) => l._id === milk)!.assigneeId).toBe(offline.ownerId);
+    const released = await client.patchMaterial(list._id, milk, { assigneeId: null });
+    expect(released.task.materials!.find((l) => l._id === milk)!.assigneeId).toBeUndefined();
+  });
+
   it('keeps stores, spots and usual items, and learns from a finished trip', async () => {
     const list = await newList();
     const { store, created } = await client.resolveShoppingStore(list._id, '  Home   Depot ');

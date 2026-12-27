@@ -24,6 +24,7 @@ import type {
 } from '../types/task.js';
 import type { StagingContext } from '../types/staging.js';
 import { canDeleteTask, canEditProject, roleAtLeast, type ProjectRole } from '../types/project.js';
+import { lineAssignees, newlyAssigned } from '../types/task.js';
 import { HttpError } from '../utils/httpError.js';
 import { applyPercentComplete } from '../utils/percentComplete.js';
 import {
@@ -94,28 +95,6 @@ async function withTaskSaveLock<T>(taskId: string, fn: () => Promise<T>): Promis
 const VERSION_SAVE_MAX_ATTEMPTS = 8;
 
 type AssigneeTree = { materials?: unknown; subtasks?: unknown };
-
-/** lineId → assignee for every shopping line in a task tree (its own lines and its subtasks'). */
-function lineAssignees(node: AssigneeTree, out = new Map<string, string>()): Map<string, string> {
-  for (const line of Array.isArray(node.materials) ? (node.materials as Array<Record<string, unknown>>) : []) {
-    if (typeof line.assigneeId === 'string' && line.assigneeId) out.set(String(line._id), line.assigneeId);
-  }
-  for (const child of Array.isArray(node.subtasks) ? (node.subtasks as AssigneeTree[]) : []) lineAssignees(child, out);
-  return out;
-}
-
-/**
- * Assignees a tree gives its lines that they did not have before: who was just asked to pick
- * something up. A line keeping its assignee is not re-checked, so a whole-list save still goes
- * through after that person has left the project.
- */
-function newlyAssigned(before: ReadonlyMap<string, string>, doc: AssigneeTree): Set<string> {
-  const ids = new Set<string>();
-  for (const [lineId, assigneeId] of lineAssignees(doc)) {
-    if (before.get(lineId) !== assigneeId) ids.add(assigneeId);
-  }
-  return ids;
-}
 
 /** Whether a user can see a task: its owner, or a member of one of its projects. */
 async function canSeeTask(

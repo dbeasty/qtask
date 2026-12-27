@@ -14,6 +14,8 @@ import {
   type MaterialLinePatch,
 } from '../types/task.js';
 
+export { assigneeChangeNeedsEditor } from '../types/task.js';
+
 export const MATERIAL_TEXT_LIMITS = {
   description: 500,
   unit: 32,
@@ -232,25 +234,6 @@ export const EXECUTOR_MATERIAL_FIELDS: ReadonlySet<string> = new Set([
   'purchasedAt',
   'assigneeId',
 ]);
-
-/**
- * Whether changing a line's assignee is an editor action. Claiming an unclaimed line for
- * yourself ("I'll get it") and letting go of your own claim are working the list, like checking
- * it off, so an executor may do them. Handing a line to someone else, or taking it from them,
- * divides the work and is an editor's call.
- */
-export function assigneeChangeNeedsEditor(
-  current: unknown,
-  next: string | null | undefined,
-  userId: string
-): boolean {
-  if (next === undefined) return false;
-  const holder = typeof current === 'string' && current ? current : undefined;
-  const target = typeof next === 'string' && next.trim() ? next.trim() : undefined;
-  if (target === holder) return false;
-  if (holder !== undefined && holder !== userId) return true;
-  return target !== undefined && target !== userId;
-}
 
 export function lineStatus(line: { status?: unknown }): ItemStatus {
   return isItemStatus(line.status) ? line.status : 'needed';

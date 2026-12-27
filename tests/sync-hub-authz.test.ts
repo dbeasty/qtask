@@ -159,6 +159,95 @@ describe('hub authorization', () => {
     await refused((items) => items.map((i) => (i._id === 'm2' ? { ...i, status: 'purchased', purchasedBy: 'alice' } : i)), /as themselves/);
   });
 
+  describe('who is getting an item (assigneeId)', () => {
+    const item = (id: string, extra: Record<string, unknown> = {}) => ({ _id: id, description: id, quantity: 1, unitPrice: 1, ...extra });
+    const sub = (materials: unknown[]) => [{ _id: 's1', title: 'Buy', materials, steps: [], subtasks: [] }];
+    async function listFor(role: string) {
+      await sharedProject(role);
+      const task = await hub.store.collection('tasks').create({
+        userId: 'alice',
+        projectId,
+        title: 'Weekly',
+        materials: [item('m1'), item('m2', { assigneeId: 'alice' }), item('m3', { assigneeId: 'zed' })],
+        subtasks: sub([item('n1')]),
+      });
+      await hub.engine.capture();
+      const onHub = async () => (await hub.inner.collection('tasks').findById(String(task._id)))!;
+      /** Bob changes the list on a fresh device and pushes; what the hub said. */
+      const push = async (change: (doc: Record<string, unknown>) => Record<string, unknown>) => {
+        const device = await makePeer(`bob-${Math.random()}`);
+        await as('bob', device)();
+        const doc = structuredClone(await device.store.collection('tasks').findById(String(task._id)))!;
+        await device.store.collection('tasks').updateOne({ _id: task._id }, { $set: change(doc as Record<string, unknown>) });
+        const before = await onHub();
+        const result = await as('bob', device)();
+        return { result, before, after: await onHub() };
+      };
+      const items = (fn: (i: Record<string, unknown>) => Record<string, unknown>) => (doc: Record<string, unknown>) => ({
+        materials: (doc.materials as Record<string, unknown>[]).map(fn),
+      });
+      const subItems = (fn: (i: Record<string, unknown>) => Record<string, unknown>) => (doc: Record<string, unknown>) => ({
+        subtasks: (doc.subtasks as Array<Record<string, unknown>>).map((s) => ({ ...s, materials: (s.materials as Record<string, unknown>[]).map(fn) })),
+      });
+      const set = (id: string, assigneeId: string | undefined) => (i: Record<string, unknown>) => {
+        if (i._id !== id) return i;
+        const { assigneeId: _drop, ...rest } = i;
+        return assigneeId === undefined ? rest : { ...rest, assigneeId };
+      };
+      const refused = async (change: Parameters<typeof push>[0], reason: RegExp) => {
+        const { result, before, after } = await push(change);
+        assert.equal(result.rejected.length, 1, 'refused');
+        assert.match(result.rejected[0]!.reason, reason);
+        assert.deepEqual(after, before, 'hub unchanged');
+      };
+      const accepted = async (change: Parameters<typeof push>[0]) => {
+        const { result } = await push(change);
+        assert.deepEqual(result.rejected, []);
+        return onHub();
+      };
+      return { items, subItems, set, refused, accepted };
+    }
+    const assigneeOf = (doc: Record<string, unknown>, id: string) =>
+      (doc.materials as Array<Record<string, unknown>>).find((i) => i._id === id)!.assigneeId;
+
+    it("refuses an executor's push that assigns an item to someone else", async () => {
+      const { items, subItems, set, refused, accepted } = await listFor('executor');
+      // Someone else on an unclaimed item, on the task and on a subtask.
+      await refused(items(set('m1', 'alice')), /claim items for themselves/);
+      await refused(subItems(set('n1', 'alice')), /claim items for themselves/);
+      // Taking over or dropping someone else's claim.
+      await refused(items(set('m2', 'bob')), /claim items for themselves/);
+      await refused(items(set('m2', undefined)), /claim items for themselves/);
+      // "I'll get it", and letting go of it again.
+      assert.equal(assigneeOf(await accepted(items(set('m1', 'bob'))), 'm1'), 'bob');
+      assert.equal(assigneeOf(await accepted(items(set('m1', undefined))), 'm1'), undefined);
+      const claimed = await accepted(subItems(set('n1', 'bob')));
+      assert.equal(((claimed.subtasks as any[])[0].materials[0] as Record<string, unknown>).assigneeId, 'bob');
+    });
+
+    it('fails closed: an editor may only assign people the hub knows can see the list', async () => {
+      const { items, subItems, set, refused, accepted } = await listFor('editor');
+      await refused(items(set('m1', 'carol')), /someone who can see the list/);
+      await refused(subItems(set('n1', 'carol')), /someone who can see the list/);
+      assert.equal(assigneeOf(await accepted(items(set('m1', 'alice'))), 'm1'), 'alice');
+      // A claim that was already there is not re-checked: zed left, the list still saves.
+      const renamed = await accepted((doc) => ({
+        materials: (doc.materials as Record<string, unknown>[]).map((i) => (i._id === 'm3' ? { ...i, description: 'Milk' } : i)),
+      }));
+      assert.equal(assigneeOf(renamed, 'm3'), 'zed');
+    });
+
+    it('fails closed when the project is not on the hub yet, and on personal tasks', async () => {
+      await bob.store.collection('tasks').create({ userId: 'bob', projectId: 'p-not-pushed', title: 'Early', materials: [item('m1', { assigneeId: 'alice' })] });
+      await bob.store.collection('tasks').create({ userId: 'bob', title: 'Mine', materials: [item('m1', { assigneeId: 'alice' })] });
+      await bob.store.collection('tasks').create({ userId: 'bob', title: 'Fine', materials: [item('m1', { assigneeId: 'bob' })] });
+      const result = await as('bob', bob)();
+      assert.equal(result.rejected.length, 2);
+      for (const r of result.rejected) assert.match(r.reason, /someone who can see the list/);
+      assert.deepEqual((await hub.inner.collection('tasks').find({})).map((t) => t.title), ['Fine']);
+    });
+  });
+
   it('editors can edit and create; only owners may change membership', async () => {
     await sharedProject('editor');
     const task = await hub.store.collection('tasks').create({ userId: 'alice', projectId, title: 'shared task' });

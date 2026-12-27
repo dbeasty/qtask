@@ -19,6 +19,7 @@ import type { SyncAuthorizer, WireDoc } from './types.js';
 import { roleAtLeast, type ProjectRole } from '../types/project.js';
 import { canAddPhoto, canChangePhoto, isPhotoRole } from '../types/attachment.js';
 import { canManageStores, canUseStores, EXECUTOR_STORE_FIELDS } from '../types/store.js';
+import { assigneeChangeNeedsEditor, lineAssignees, newlyAssigned } from '../types/task.js';
 import type { Doc } from '../data/types.js';
 
 /** What an `executor` may change on a task: report progress, not edit content. */
@@ -31,7 +32,13 @@ export const EXECUTOR_TASK_FIELDS: ReadonlySet<string> = new Set([
 ]);
 
 /** What an executor may change on an item of a task's `materials`: work the list, not edit it. */
-const EXECUTOR_ITEM_FIELDS: ReadonlySet<string> = new Set(['status', 'actualUnitPrice', 'purchasedAt', 'purchasedBy']);
+const EXECUTOR_ITEM_FIELDS: ReadonlySet<string> = new Set([
+  'status',
+  'actualUnitPrice',
+  'purchasedAt',
+  'purchasedBy',
+  'assigneeId',
+]);
 
 /**
  * Whether an executor may turn `before` (a task's stored items) into `after` (what the merge
@@ -50,6 +57,40 @@ function executorItemsReason(before: unknown, after: unknown, userId: string): s
       if (canonicalJson(was[name] ?? null) === canonicalJson(item[name] ?? null)) continue;
       if (!EXECUTOR_ITEM_FIELDS.has(name)) return `executors may not change an item's ${name}`;
       if (name === 'purchasedBy' && item[name] !== undefined && item[name] !== userId) return 'executors may only check items off as themselves';
+      // "I'll get it" on an unclaimed item, or letting go of your own claim; nothing else.
+      if (name === 'assigneeId' && assigneeChangeNeedsEditor(was[name], (item[name] as string | undefined) ?? null, userId)) {
+        return 'executors may only claim items for themselves';
+      }
+    }
+  }
+  return null;
+}
+
+/** A task tree, from the stored document or the merged/incoming wire value of each field. */
+type TreeFields = { materials?: unknown; subtasks?: unknown };
+
+/** Every line id in a tree's subtasks, assigned or not. */
+function subtaskLineIds(node: TreeFields, out = new Set<string>()): Set<string> {
+  for (const child of Array.isArray(node.subtasks) ? (node.subtasks as TreeFields[]) : []) {
+    if (!child || typeof child !== 'object') continue;
+    for (const line of Array.isArray(child.materials) ? (child.materials as Array<{ _id?: unknown }>) : []) {
+      if (line && line._id !== undefined) out.add(String(line._id));
+    }
+    subtaskLineIds(child, out);
+  }
+  return out;
+}
+
+/**
+ * The claim rule for items on a task's subtasks, which executors push wholesale: the same
+ * "for yourself, or let go of your own" as on the task's own items.
+ */
+function executorSubtaskClaimReason(before: TreeFields, after: TreeFields, userId: string): string | null {
+  const was = lineAssignees({ subtasks: before.subtasks });
+  const now = lineAssignees({ subtasks: after.subtasks });
+  for (const lineId of subtaskLineIds(after)) {
+    if (assigneeChangeNeedsEditor(was.get(lineId), now.get(lineId) ?? null, userId)) {
+      return 'executors may only claim items for themselves';
     }
   }
   return null;
@@ -66,6 +107,33 @@ export class HubAuthorizer implements SyncAuthorizer {
 
   private get inner() {
     return this.store.inner;
+  }
+
+  /**
+   * Who a pushed task newly assigns items to must be able to see it: its owner or a member of
+   * one of its projects, from the hub's own records. Fails closed: an id that cannot be matched
+   * against those records (unknown project, missing collaborator list) is refused.
+   */
+  private async assigneeReason(
+    before: TreeFields | null,
+    after: TreeFields,
+    ownerId: string | undefined,
+    projectIds: string[]
+  ): Promise<string | null> {
+    const added = newlyAssigned(before ? lineAssignees(before) : new Map(), after);
+    if (added.size === 0) return null;
+    const members = new Set<string>(ownerId ? [ownerId] : []);
+    for (const projectId of projectIds) {
+      const project = await this.inner.collection('projects').findById(projectId);
+      if (!project) continue;
+      if (typeof project.userId === 'string') members.add(project.userId);
+      const collaborators = Array.isArray(project.collaborators) ? (project.collaborators as Array<{ userId?: unknown }>) : [];
+      for (const c of collaborators) if (typeof c?.userId === 'string') members.add(c.userId);
+    }
+    for (const id of added) {
+      if (!members.has(id)) return 'items can only be assigned to someone who can see the list';
+    }
+    return null;
   }
 
   async readableScopes(): Promise<Set<string>> {
@@ -106,6 +174,10 @@ export class HubAuthorizer implements SyncAuthorizer {
     const many = source('projectIds');
     if (Array.isArray(many) && typeof many[0] === 'string') return many[0] as string;
     return undefined;
+  }
+
+  private storedTree(doc: Doc): TreeFields {
+    return { materials: encodeValue(doc.materials), subtasks: encodeValue(doc.subtasks) };
   }
 
   async checkWrite(
@@ -152,11 +224,22 @@ export class HubAuthorizer implements SyncAuthorizer {
       }
     }
 
+    // A task's tree after this push: merged where the engine merges, else what was sent.
+    const treeAfter = (): TreeFields => {
+      const field = (name: string) =>
+        (changed.includes(name) ? (mergedValue ? mergedValue(name) : encodeValue(incoming(name))) : undefined) ??
+        encodeValue(existing?.[name]);
+      return { materials: field('materials'), subtasks: field('subtasks') };
+    };
+    const treeTouched = wire.coll === 'tasks' && !isDelete && (changed.includes('materials') || changed.includes('subtasks') || !existing);
+
     if (!projectId) {
       if (authorId !== uid) return 'document belongs to another user';
       if (existing && changed.includes(ownerField) && incoming(ownerField) !== uid) {
         return 'cannot reassign ownership';
       }
+      // Only its owner can see a personal task.
+      if (treeTouched) return this.assigneeReason(existing ? this.storedTree(existing) : null, treeAfter(), uid, []);
       return null;
     }
 
@@ -165,7 +248,10 @@ export class HubAuthorizer implements SyncAuthorizer {
       // The project has not been pushed yet (batches are ordered by change, not by
       // dependency). Only the author may stage documents against it.
       if (wire.coll === 'projects') return authorId === uid ? null : 'project belongs to another user';
-      return authorId === uid ? null : 'project unknown and document is not yours';
+      if (authorId !== uid) return 'project unknown and document is not yours';
+      // Nobody else can be shown to see a project the hub has not seen yet: fail closed.
+      if (treeTouched) return this.assigneeReason(null, treeAfter(), uid, []);
+      return null;
     }
     if (!role) return 'not a member of the project';
 
@@ -178,6 +264,15 @@ export class HubAuthorizer implements SyncAuthorizer {
         return null;
       }
       case 'tasks': {
+        const taskOwner = (existing?.userId ?? incoming('userId')) as string | undefined;
+        const listed = (name: string) => (changed.includes(name) ? incoming(name) : existing?.[name]);
+        const taskProjects = [
+          ...new Set(
+            [listed('projectId'), ...(Array.isArray(listed('projectIds')) ? (listed('projectIds') as unknown[]) : [])].filter(
+              (id): id is string => typeof id === 'string' && id.length > 0
+            )
+          ),
+        ];
         if (isDelete) {
           if (role === 'owner') return null;
           if (role === 'editor' && existing?.userId === uid) return null;
@@ -188,7 +283,15 @@ export class HubAuthorizer implements SyncAuthorizer {
           if (!existing) return 'executors cannot create tasks';
           const outside = changed.filter((name) => !EXECUTOR_TASK_FIELDS.has(name) && !(name === 'materials' && mergedValue));
           if (outside.length) return `executors may not change ${outside.join(', ')}`;
-          if (changed.includes('materials')) return executorItemsReason(encodeValue(existing.materials), mergedValue!('materials'), uid);
+          if (changed.includes('materials')) {
+            const reason = executorItemsReason(encodeValue(existing.materials), mergedValue!('materials'), uid);
+            if (reason) return reason;
+          }
+          if (changed.includes('subtasks')) {
+            const reason = executorSubtaskClaimReason(this.storedTree(existing), treeAfter(), uid);
+            if (reason) return reason;
+          }
+          if (treeTouched) return this.assigneeReason(this.storedTree(existing), treeAfter(), taskOwner, taskProjects);
           return null;
         }
         if (!existing && authorId !== uid) return 'new tasks must be authored by the pushing user';
@@ -201,6 +304,7 @@ export class HubAuthorizer implements SyncAuthorizer {
             return 'no edit access to the destination project';
           }
         }
+        if (treeTouched) return this.assigneeReason(existing ? this.storedTree(existing) : null, treeAfter(), taskOwner, taskProjects);
         return null;
       }
       case 'comments':
