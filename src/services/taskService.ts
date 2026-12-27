@@ -93,15 +93,87 @@ async function withTaskSaveLock<T>(taskId: string, fn: () => Promise<T>): Promis
 
 const VERSION_SAVE_MAX_ATTEMPTS = 8;
 
+type AssigneeTree = { materials?: unknown; subtasks?: unknown };
+
+/** lineId → assignee for every shopping line in a task tree (its own lines and its subtasks'). */
+function lineAssignees(node: AssigneeTree, out = new Map<string, string>()): Map<string, string> {
+  for (const line of Array.isArray(node.materials) ? (node.materials as Array<Record<string, unknown>>) : []) {
+    if (typeof line.assigneeId === 'string' && line.assigneeId) out.set(String(line._id), line.assigneeId);
+  }
+  for (const child of Array.isArray(node.subtasks) ? (node.subtasks as AssigneeTree[]) : []) lineAssignees(child, out);
+  return out;
+}
+
+/**
+ * Assignees a tree gives its lines that they did not have before: who was just asked to pick
+ * something up. A line keeping its assignee is not re-checked, so a whole-list save still goes
+ * through after that person has left the project.
+ */
+function newlyAssigned(before: ReadonlyMap<string, string>, doc: AssigneeTree): Set<string> {
+  const ids = new Set<string>();
+  for (const [lineId, assigneeId] of lineAssignees(doc)) {
+    if (before.get(lineId) !== assigneeId) ids.add(assigneeId);
+  }
+  return ids;
+}
+
+/** Whether a user can see a task: its owner, or a member of one of its projects. */
+async function canSeeTask(
+  userId: string,
+  doc: { userId?: unknown; projectId?: unknown; projectIds?: unknown }
+): Promise<boolean> {
+  if (String(doc.userId ?? '') === userId) return true;
+  const ids = Array.isArray(doc.projectIds) ? doc.projectIds.map(String) : [];
+  if (ids.length === 0 && doc.projectId) ids.push(String(doc.projectId));
+  const service = await projects();
+  for (const projectId of new Set(ids)) {
+    if (await service.getProjectAccess(userId, projectId)) return true;
+  }
+  return false;
+}
+
+/**
+ * Every write of a task's lines (per-item or whole-list, task or subtask) may only assign people
+ * who can see the task. Otherwise an editor could save any user id, and the shopping lists would
+ * then show that person's name to the project.
+ */
+async function assertNewAssigneesVisible(
+  before: ReadonlyMap<string, string>,
+  doc: AssigneeTree & { userId?: unknown; projectId?: unknown; projectIds?: unknown }
+): Promise<void> {
+  for (const assigneeId of newlyAssigned(before, doc)) {
+    if (!(await canSeeTask(assigneeId, doc))) {
+      throw new HttpError(400, 'Assignee must be someone who can see this list');
+    }
+  }
+}
+
+/** A copy into another project keeps only the assignees who can see it there. */
+async function dropInvisibleAssignees(doc: Record<string, unknown>): Promise<void> {
+  const visible = new Map<string, boolean>();
+  const visit = async (node: AssigneeTree) => {
+    for (const line of Array.isArray(node.materials) ? (node.materials as Array<Record<string, unknown>>) : []) {
+      const id = typeof line.assigneeId === 'string' ? line.assigneeId : '';
+      if (!id) continue;
+      if (!visible.has(id)) visible.set(id, await canSeeTask(id, doc));
+      if (!visible.get(id)) delete line.assigneeId;
+    }
+    for (const child of Array.isArray(node.subtasks) ? (node.subtasks as AssigneeTree[]) : []) await visit(child);
+  };
+  await visit(doc);
+}
+
 async function saveTaskWithVersionRetry<T extends TaskDoc>(
   taskId: string,
   task: T,
   applyUpdate: (doc: T) => Promise<Record<string, unknown>> | Record<string, unknown>
 ): Promise<{ task: T; changes: Record<string, unknown> }> {
   let current = task;
+  let assignedBefore = lineAssignees(current);
   let changes = await applyUpdate(current);
 
   for (let attempt = 0; attempt < VERSION_SAVE_MAX_ATTEMPTS; attempt++) {
+    await assertNewAssigneesVisible(assignedBefore, current);
     try {
       await taskDocs().replaceOne({ _id: current._id }, current);
       // A whole-list save may have dropped a material line or a subtask: their photos go too.
@@ -120,6 +192,7 @@ async function saveTaskWithVersionRetry<T extends TaskDoc>(
       const reloaded = await taskDocs().findById(taskId);
       if (!reloaded) throw err;
       current = reloaded as T;
+      assignedBefore = lineAssignees(current);
       changes = await applyUpdate(current);
     }
   }
@@ -448,6 +521,7 @@ export class TaskService {
 
     // The store mints the id and the subdocument ids, so the document only exists
     // once it is created — there is no unsaved-document phase to reason about.
+    await assertNewAssigneesVisible(new Map(), draft);
     const taskDoc = await taskDocs().create(draft);
     if (!staging) {
       await enqueueEmbeddingJob(String(taskDoc._id));
@@ -917,6 +991,8 @@ export class TaskService {
 
       const newSubtask = buildSubtaskTree(input);
       (newSubtask as { _id: string })._id = generateObjectId();
+      // Everything on a new subtree is a new assignment.
+      await assertNewAssigneesVisible(new Map(), { ...task, materials: [], subtasks: [newSubtask] } as AssigneeTree & TaskDoc);
 
       if (subtaskPath.length === 0) {
         task.subtasks.push(newSubtask as unknown as (typeof task.subtasks)[0]);
@@ -1613,6 +1689,8 @@ export class TaskService {
       }
 
       finalizeTaskProgress(targetTask);
+      // The attached task's assignees keep their claims only where they can see the new home.
+      await dropInvisibleAssignees(targetTask as unknown as Record<string, unknown>);
       await taskDocs().replaceOne({ _id: targetTask._id }, targetTask);
       await taskDocs().deleteOne({ _id: sourceTaskId });
       await commentDocs().deleteMany({ taskId: sourceTaskId });
@@ -1687,6 +1765,8 @@ export class TaskService {
 
     (task as { projectIds: string[] }).projectIds = [projectId];
     task.projectId = projectId;
+    // Moved lists keep only the assignees who can see them in their new project.
+    await dropInvisibleAssignees(task as unknown as Record<string, unknown>);
     await taskDocs().replaceOne({ _id: task._id }, task);
 
     await logActivity({
@@ -1739,6 +1819,7 @@ export class TaskService {
 
     (task as { projectIds: string[] }).projectIds = remaining;
     task.projectId = remaining[0];
+    await dropInvisibleAssignees(task as unknown as Record<string, unknown>);
     await taskDocs().replaceOne({ _id: task._id }, task);
 
     await logActivity({
@@ -1787,6 +1868,7 @@ export class TaskService {
     draftDoc.status = withPercent.status;
     draftDoc.percentComplete = withPercent.percentComplete;
     draftDoc.subtasks = withPercent.subtasks;
+    await dropInvisibleAssignees(draftDoc);
 
     const doc = await taskDocs().create(draftDoc);
     await enqueueEmbeddingJob(String(doc._id));
@@ -1861,6 +1943,7 @@ export class TaskService {
     draftDoc.status = withPercent.status;
     draftDoc.percentComplete = withPercent.percentComplete;
     draftDoc.subtasks = withPercent.subtasks;
+    await dropInvisibleAssignees(draftDoc);
 
     const doc = await taskDocs().create(draftDoc);
     await enqueueEmbeddingJob(String(doc._id));

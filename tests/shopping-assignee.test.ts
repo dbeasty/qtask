@@ -189,6 +189,87 @@ describe('shopping: who is getting it', () => {
   });
 });
 
+describe('shopping: whole-task writes only assign people who can see the list', () => {
+  type Tree = { _id: string; materials?: Line[]; subtasks?: Tree[] };
+
+  it('checks list saves, task and subtask creation, but not assignees a line already had', async () => {
+    const { alice, bob, olga, projectId } = await household('assign-tree');
+    const taskId = await createList(alice.token, projectId);
+    const lineId = (await addItem(alice.token, taskId, { description: 'Rice', assigneeId: bob.userId }).expect(201)).body
+      .lineId as string;
+    const save = (materials: unknown[]) =>
+      request(app).patch(`/api/tasks/${taskId}`).set(auth(alice.token)).send({ materials });
+
+    // A whole-list save naming an outsider is refused, for a new line or an existing one.
+    await save([{ _id: lineId, description: 'Rice', quantity: 1, unitPrice: 0, assigneeId: olga.userId }]).expect(400);
+    await save([
+      { _id: lineId, description: 'Rice', quantity: 1, unitPrice: 0 },
+      { description: 'Beans', quantity: 1, unitPrice: 0, assigneeId: olga.userId },
+    ]).expect(400);
+    assert.equal((await lineOf(alice.token, taskId, lineId)).assigneeId, bob.userId);
+
+    // Creating a task or a subtask with items is checked too.
+    await request(app)
+      .post('/api/tasks')
+      .set(auth(alice.token))
+      .send({ title: 'Party', projectId, materials: [{ description: 'Ice', quantity: 1, unitPrice: 0, assigneeId: olga.userId }] })
+      .expect(400);
+    const party = await request(app)
+      .post('/api/tasks')
+      .set(auth(alice.token))
+      .send({ title: 'Party', projectId, materials: [{ description: 'Ice', quantity: 1, unitPrice: 0, assigneeId: bob.userId }] })
+      .expect(201);
+    assert.equal((party.body.task.materials as Line[])[0]!.assigneeId, bob.userId);
+    await request(app)
+      .post(`/api/tasks/${taskId}/subtasks`)
+      .set(auth(alice.token))
+      .send({ title: 'BBQ', materials: [{ description: 'Coal', quantity: 1, unitPrice: 0, assigneeId: olga.userId }] })
+      .expect(400);
+    const withSub = await request(app)
+      .post(`/api/tasks/${taskId}/subtasks`)
+      .set(auth(alice.token))
+      .send({ title: 'BBQ', materials: [{ description: 'Coal', quantity: 1, unitPrice: 0 }] })
+      .expect(201);
+    const sub = (withSub.body.task.subtasks as Tree[]).find((candidate) => candidate.materials?.[0]?.description === 'Coal')!;
+    await request(app)
+      .patch(`/api/tasks/${taskId}/subtasks?path=${sub._id}`)
+      .set(auth(alice.token))
+      .send({ materials: [{ _id: sub.materials![0]!._id, description: 'Coal', quantity: 1, unitPrice: 0, assigneeId: olga.userId }] })
+      .expect(400);
+
+    // Bob leaves; the list still saves with his old claim on it.
+    await request(app).delete(`/api/projects/${projectId}/collaborators/${bob.userId}`).set(auth(alice.token)).expect(200);
+    await save([{ _id: lineId, description: 'Rice', quantity: 3, unitPrice: 0 }]).expect(200);
+    await save([{ _id: lineId, description: 'Rice', quantity: 3, unitPrice: 0, assigneeId: bob.userId }]).expect(200);
+    // ...but he cannot be given anything new.
+    await addItem(alice.token, taskId, { description: 'Tea', assigneeId: bob.userId }).expect(400);
+  });
+
+  it('drops assignees who cannot see the project a list is copied into', async () => {
+    const { alice, bob, projectId } = await household('assign-dup');
+    const taskId = await createList(alice.token, projectId);
+    await addItem(alice.token, taskId, { description: 'Milk', assigneeId: bob.userId }).expect(201);
+    await addItem(alice.token, taskId, { description: 'Eggs', assigneeId: alice.userId }).expect(201);
+    const elsewhere = await createProject(alice.token, 'Cabin');
+    const copy = await request(app)
+      .post(`/api/tasks/${taskId}/duplicate`)
+      .set(auth(alice.token))
+      .send({ projectId: elsewhere })
+      .expect(201);
+    const byName = Object.fromEntries((copy.body.task.materials as Line[]).map((line) => [line.description, line.assigneeId]));
+    assert.deepEqual(byName, { Milk: undefined, Eggs: alice.userId });
+
+    // Moving the list itself out of the shared project drops Bob's claim the same way.
+    const moved = await request(app)
+      .post(`/api/tasks/${taskId}/move-project`)
+      .set(auth(alice.token))
+      .send({ projectId: elsewhere })
+      .expect(200);
+    const afterMove = Object.fromEntries((moved.body.task.materials as Line[]).map((line) => [line.description, line.assigneeId]));
+    assert.deepEqual(afterMove, { Milk: undefined, Eggs: alice.userId });
+  });
+});
+
 type Source = { taskId: string; path: string[]; lineId: string; status: string; assigneeId?: string };
 type Row = {
   description: string;
